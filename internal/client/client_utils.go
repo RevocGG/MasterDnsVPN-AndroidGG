@@ -11,6 +11,7 @@ package client
 
 import (
 	"container/heap"
+	"context"
 	"crypto/rand"
 	"fmt"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"masterdnsvpn-go/internal/arq"
+	"masterdnsvpn-go/internal/config"
 	Enums "masterdnsvpn-go/internal/enums"
 	"masterdnsvpn-go/internal/logger"
 	"masterdnsvpn-go/internal/version"
@@ -552,6 +554,37 @@ func (c *Client) Balancer() *Balancer {
 	return c.balancer
 }
 
+func (c *Client) NotifyRankedResolversDirty() {
+	if c != nil && c.rankedWriter != nil {
+		c.rankedWriter.NotifyDirty()
+	}
+}
+
+func (c *Client) SaveRankedResolversToFile() {
+	if c == nil || c.pool == nil || !c.cfg.AutoSaveRankedResolvers {
+		return
+	}
+	if c.rankedWriter != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = c.rankedWriter.Flush(ctx)
+		return
+	}
+	limit := max(32, c.cfg.MaxActiveResolvers*2)
+	ranked := c.pool.RankedEndpoints(limit)
+	if err := config.UpdateResolversFileWithRanked(c.cfg.ResolversPath(), ranked); err != nil && c.log != nil {
+		c.log.Warnf("Could not save ranked resolvers: %v", err)
+	}
+}
+
+func (c *Client) Close() {
+	if c == nil || c.rankedWriter == nil {
+		return
+	}
+	c.rankedWriter.NotifyDirty()
+	c.rankedWriter.Close()
+}
+
 // LocalSocksCredentials returns the local SOCKS5 listener configuration
 // (auth required, username, password). Used by the mobile TUN bridge so its
 // internal dialer can authenticate against the proxy it fronts.
@@ -604,6 +637,8 @@ func (c *Client) PrintBanner() {
 		strategyName = "Least Loss Top Random"
 	case 8:
 		strategyName = "Least Loss Top Round Robin"
+	case BalancingCommonScore:
+		strategyName = "Common Score"
 	}
 	c.log.Infof("⚖  <cyan>Resolver Balancing, Strategy:</cyan> <yellow>%s (%d)</yellow>", strategyName, c.cfg.ResolverBalancingStrategy)
 
@@ -661,6 +696,12 @@ func (c *Client) BuildConnectionMap() error {
 
 	if c.balancer != nil {
 		c.balancer.SetConnections(pointers)
+	}
+	if c.pool != nil {
+		c.pool.SetConnections(pointers)
+		if c.balancer != nil {
+			c.balancer.SetResolverPool(c.pool)
+		}
 	}
 
 	return nil

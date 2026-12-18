@@ -6,13 +6,7 @@
 // persists the best-performing resolvers to <profileDir>/best_match_resolvers.txt
 // so the app can offer an always-fresh, high-quality resolver list.
 //
-// Quality metric (same counters the core balancer uses for its strategies):
-//   score = ackRate^2 × (1 / (1 + avgRTT/250ms))
-//   - ackRate  = acked/sent with half-life decay in the core (recent wins)
-//   - squared so a resolver dropping >20% of packets falls off fast
-//   - RTT factor: 250ms reference — a 100ms resolver keeps ~0.71, a 1s one ~0.2
-//   - resolvers with <8 samples are excluded (not enough evidence yet)
-//   - a resolver that has been marked invalid by the core is excluded
+// Scores come directly from the core's canonical resolver evaluation snapshot.
 
 package mobile
 
@@ -32,9 +26,6 @@ const (
 	// too weak (a resolver that answered 2/2 pings is not proven good).
 	bestMatchMinSamples = 8
 
-	// bestMatchReferenceRTTms anchors the RTT factor of the score.
-	bestMatchReferenceRTTms = 250.0
-
 	// bestMatchKeepCount caps the persisted list length.
 	bestMatchKeepCount = 100
 
@@ -43,13 +34,16 @@ const (
 )
 
 type MobileResolverQuality struct {
-	Resolver string
-	Port     int
-	IsValid  bool
-	Sent     uint64
-	Acked    uint64
-	Lost     uint64
-	AvgRTTms float64
+	Resolver           string
+	Port               int
+	IsValid            bool
+	Sent               uint64
+	Acked              uint64
+	Lost               uint64
+	AvgRTTms           float64
+	Score              float64
+	ThroughputKBps     float64
+	ThroughputMeasured bool
 }
 
 // GetResolverQualitySnapshot returns the per-resolver quality snapshot for a
@@ -61,46 +55,56 @@ func GetResolverQualitySnapshot(instanceID string) []MobileResolverQuality {
 	if !ok || h == nil || h.cl == nil {
 		return nil
 	}
-	raw := h.cl.Balancer().GetResolverQuality()
+	raw := h.cl.Balancer().GetResolverEvaluations()
 	out := make([]MobileResolverQuality, 0, len(raw))
 	for _, q := range raw {
 		out = append(out, MobileResolverQuality{
-			Resolver: q.Resolver,
-			Port:     q.Port,
-			IsValid:  q.IsValid,
-			Sent:     q.Sent,
-			Acked:    q.Acked,
-			Lost:     q.Lost,
-			AvgRTTms: q.AvgRTTms,
+			Resolver:           q.Resolver,
+			Port:               q.Port,
+			IsValid:            q.IsValid,
+			Sent:               q.Sent,
+			Acked:              q.Acked,
+			Lost:               q.Lost,
+			AvgRTTms:           float64(q.Snapshot.RTT) / float64(time.Millisecond),
+			Score:              q.Snapshot.CompositeScore,
+			ThroughputKBps:     q.Snapshot.ThroughputKBps,
+			ThroughputMeasured: q.Snapshot.ThroughputIsMeasured,
 		})
 	}
 	return out
 }
 
-// ScoreResolverQuality computes the Best Match score of one sample.
-// Higher is better; -1 means "not eligible" (too few samples / invalid).
+// GetResolverPoolStatsCSV returns total,active,standby,checking,untested,
+// rejected,firstPassComplete,meanRttMs,meanLossRatio,meanThroughputKBps,score.
+func GetResolverPoolStatsCSV(instanceID string) string {
+	instancesMu.Lock()
+	h, ok := instances[instanceID]
+	instancesMu.Unlock()
+	if !ok || h == nil || h.cl == nil {
+		return ""
+	}
+	return h.cl.RuntimeStatsCSV()
+}
+
+// ScoreResolverQuality returns the canonical core score, or -1 when the
+// resolver is invalid or the evaluator has no positive performance estimate.
 func ScoreResolverQuality(q MobileResolverQuality) float64 {
-	if !q.IsValid || q.Sent < bestMatchMinSamples {
+	if !q.IsValid || q.Score <= 0 {
 		return -1
 	}
-	ackRate := float64(q.Acked) / float64(q.Sent)
-	if ackRate <= 0 {
-		return -1
-	}
-	rttFactor := 1.0
-	if q.AvgRTTms > 0 {
-		rttFactor = bestMatchReferenceRTTms / (bestMatchReferenceRTTms + q.AvgRTTms)
-	}
-	return ackRate * ackRate * rttFactor
+	return q.Score
 }
 
 var bestMatchMu sync.Mutex
 var bestMatchLastWrite = map[string]time.Time{}
 
-// scoredResolver is one ranked Best Match row (0..1 score).
+// scoredResolver is one ranked Best Match row. Score is the raw engine
+// composite; RTT and throughput are presentation-only snapshot values.
 type scoredResolver struct {
-	addr  string
-	score float64
+	addr           string
+	score          float64
+	rttMs          float64
+	throughputKBps float64
 }
 
 // UpdateBestMatchList evaluates the live resolver quality of a running
@@ -146,8 +150,8 @@ func UpdateBestMatchList(instanceID string) (int, error) {
 
 	var b strings.Builder
 	b.WriteString("# Best Match resolvers — auto-updated from live quality stats\n")
-	b.WriteString(fmt.Sprintf("# updated: %s | metric: ackRate^2 x rttFactor(250ms), min %d samples\n",
-		time.Now().UTC().Format(time.RFC3339), bestMatchMinSamples))
+	b.WriteString(fmt.Sprintf("# updated: %s | score: canonical engine throughput/loss/latency composite\n",
+		time.Now().UTC().Format(time.RFC3339)))
 	for _, c := range cands {
 		b.WriteString(c.line)
 		b.WriteByte('\n')

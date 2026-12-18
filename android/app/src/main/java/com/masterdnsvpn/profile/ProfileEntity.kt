@@ -1,6 +1,7 @@
 package com.masterdnsvpn.profile
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
 import java.util.UUID
 
@@ -63,7 +64,7 @@ data class ProfileEntity(
     val localDnsCacheFlushSec: Double = 60.0,
 
     // Section 4: Balancing & Duplication
-    val resolverBalancingStrategy: Int = 3,
+    val resolverBalancingStrategy: Int = 9,
     // A6 fix: default duplication 2 doubled upload volume and server load on
     // healthy tunnels. Recheck/auto-disable health logic handles real loss.
     val packetDuplicationCount: Int = 1,
@@ -76,6 +77,10 @@ data class ProfileEntity(
     val recheckInactiveIntervalSeconds: Double = 60.0,
     val recheckServerIntervalSeconds: Double = 3.0,
     val recheckBatchSize: Int = 10,
+    @field:ColumnInfo(defaultValue = "1")
+    val autoSaveRankedResolvers: Boolean = true,
+    @field:ColumnInfo(defaultValue = "''")
+    val fdControlUnixSocket: String = "",
     val autoDisableTimeoutServers: Boolean = true,
     val autoDisableTimeoutWindowSeconds: Double = 30.0,
     val autoDisableMinObservations: Int = 5,
@@ -96,6 +101,26 @@ data class ProfileEntity(
     val mtuTestRetries: Int = 2,
     val mtuTestTimeout: Double = 2.0,
     val mtuTestParallelism: Int = 16,
+    @field:ColumnInfo(defaultValue = "1")
+    val microBurstTestEnabled: Boolean = true,
+    @field:ColumnInfo(defaultValue = "6")
+    val microBurstPacketCount: Int = 6,
+    @field:ColumnInfo(defaultValue = "8")
+    val microBurstParallelism: Int = 8,
+    @field:ColumnInfo(defaultValue = "15")
+    val maxActiveResolvers: Int = 15,
+    @field:ColumnInfo(defaultValue = "0.0")
+    val minBurstThroughputKBps: Double = 0.0,
+    @field:ColumnInfo(defaultValue = "0.20")
+    val maxBurstLossRatio: Double = 0.20,
+    @field:ColumnInfo(defaultValue = "1")
+    val recheckBurstTestEnabled: Boolean = true,
+    @field:ColumnInfo(defaultValue = "4")
+    val recheckBurstPacketCount: Int = 4,
+    @field:ColumnInfo(defaultValue = "0")
+    val interactiveStatsEnabled: Boolean = false,
+    @field:ColumnInfo(defaultValue = "60.0")
+    val runtimeStatsIntervalSeconds: Double = 60.0,
 
     // Section 8: Workers & Timeouts
     val rxTxWorkers: Int = 4,
@@ -129,6 +154,7 @@ data class ProfileEntity(
     val sessionInitRetryLinearAfter: Int = 5,
     val sessionInitRetryMaxSeconds: Double = 60.0,
     val sessionInitBusyRetryIntervalSeconds: Double = 60.0,
+    @field:ColumnInfo(defaultValue = "3")
     val sessionInitRacingCount: Int = 3,
 
     // Section 11: MTU files
@@ -139,6 +165,7 @@ data class ProfileEntity(
     val mtuUsingSeparatorText: String = "",
     val mtuRemovedServerLogFormat: String = "Resolver {IP} ({DOMAIN}) removed at {TIME} due to {CAUSE}",
     val mtuAddedServerLogFormat: String = "Resolver {IP} ({DOMAIN}) added back at {TIME} (UP {UP_MTU}, DOWN {DOWN_MTU})",
+    @field:ColumnInfo(defaultValue = "'Resolver {IP} ({DOMAIN}) added back at {TIME} after reactive recheck (UP {UP_MTU}, DOWN {DOWN_MTU})'")
     val mtuReactiveAddedServerLogFormat: String = "Resolver {IP} ({DOMAIN}) added back at {TIME} after reactive recheck (UP {UP_MTU}, DOWN {DOWN_MTU})",
 
     // Section 12: Logging
@@ -175,7 +202,9 @@ data class ProfileEntity(
 
     // Per-App VPN Filter (TUN mode only)
     // mode: "ALL" = no filter, "INCLUDE" = only listed apps use VPN, "EXCLUDE" = all except listed
+    @field:ColumnInfo(defaultValue = "'ALL'")
     val perAppVpnMode: String = "ALL",
     // Comma-separated package names for the INCLUDE/EXCLUDE list
+    @field:ColumnInfo(defaultValue = "''")
     val perAppVpnPackages: String = "",
 )

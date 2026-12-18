@@ -73,7 +73,12 @@ func aggregateBestMatchSnapshot() []scoredResolver {
 			if q.Port > 0 {
 				addr = fmt.Sprintf("%s:%d", q.Resolver, q.Port)
 			}
-			cands = append(cands, scoredResolver{addr: addr, score: s})
+			cands = append(cands, scoredResolver{
+				addr:           addr,
+				score:          s,
+				rttMs:          q.AvgRTTms,
+				throughputKBps: q.ThroughputKBps,
+			})
 		}
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
@@ -87,8 +92,8 @@ func aggregateBestMatchSnapshot() []scoredResolver {
 // with the previously persisted list (so the card never flashes empty between
 // runs), PRUNES resolvers that keep failing in live traffic and writes the
 // shared Best Match file (throttled to bestMatchUpdateInterval). Returns the
-// scored snapshot as CSV lines "addr,score%,rttMs" (empty when the engine has
-// no data at all — e.g. nothing running yet).
+// scored snapshot as CSV lines "addr,score,rttMs,throughputKBps". Score is the
+// raw engine composite and is not a percentage.
 func UpdateBestMatchGlobal(filesDir string) string {
 	cands := aggregateBestMatchSnapshot()
 
@@ -122,7 +127,7 @@ func UpdateBestMatchGlobal(filesDir string) string {
 		if i > 0 {
 			out.WriteByte('\n')
 		}
-		fmt.Fprintf(&out, "%s,%.0f", c.addr, c.score*100)
+		fmt.Fprintf(&out, "%s,%.2f,%.1f,%.1f", c.addr, c.score, c.rttMs, c.throughputKBps)
 	}
 	return out.String()
 }
@@ -183,8 +188,8 @@ func writeBestMatchFile(filesDir string, live []scoredResolver) {
 
 	var b strings.Builder
 	b.WriteString("# Best Match resolvers — auto-updated from live quality stats\n")
-	b.WriteString(fmt.Sprintf("# updated: %s | metric: ackRate^2 x rttFactor(250ms), min %d samples | pruned: %d\n",
-		time.Now().UTC().Format(time.RFC3339), bestMatchMinSamples, pruned))
+	b.WriteString(fmt.Sprintf("# updated: %s | score: canonical engine throughput/loss/latency composite | pruned: %d\n",
+		time.Now().UTC().Format(time.RFC3339), pruned))
 	for _, c := range merged {
 		b.WriteString(c.addr)
 		b.WriteByte('\n')

@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.LocaleList
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.os.LocaleListCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
 import javax.inject.Inject
@@ -24,9 +22,11 @@ import javax.inject.Singleton
  *
  * Supported languages:
  *  - en  English (default)
- *  - fa  Persian (فارسی) — RTL
- *  - zh  Chinese (中文)
- *  - ru  Russian (Русский)
+ *  - es  Spanish
+ *  - it  Italian
+ *  - fa  Persian
+ *  - ru  Russian
+ *  - zh  Chinese
  */
 @Singleton
 class AppLanguagePrefs @Inject constructor(
@@ -38,23 +38,40 @@ class AppLanguagePrefs @Inject constructor(
         private const val KEY_DISABLE_IPV6 = "disable_ipv6"
 
         /** Language tags offered in Settings, in display order. English first (default). */
-        val SUPPORTED = listOf("en", "fa", "zh", "ru")
+        val SUPPORTED = listOf("en", "es", "it", "fa", "ru", "zh")
 
         val DEFAULT = "en"
 
+        fun normalizeTag(tag: String): String = Lang.fromTag(tag).tag
+
         /** Default state of the global "Disable IPv6" toggle (ON). */
         const val DISABLE_IPV6_DEFAULT = true
+
+        /** Update the Go locale only after the process has initialized gomobile. */
+        internal fun setGoLanguageIfInitialized(
+            languageTag: String,
+            setLanguage: (String) -> Unit = {
+                com.masterdnsvpn.gomobile.mobile.Mobile.setLanguage(it)
+            },
+        ): Boolean =
+            GoNativeLanguageState.runIfInitialized {
+                setLanguage(languageTag)
+            }
     }
 
-    enum class Lang(val tag: String, val nativeName: String) {
+    enum class Lang(val tag: String, val nativeName: String?) {
         EN("en", "English"),
-        FA("fa", "فارسی"),
-        ZH("zh", "中文"),
-        RU("ru", "Русский");
+        ES("es", "Español"),
+        IT("it", "Italiano"),
+        FA("fa", null),
+        RU("ru", "Русский"),
+        ZH("zh", "中文");
 
         companion object {
-            fun fromTag(tag: String): Lang =
-                entries.firstOrNull { it.tag == tag.substringBefore('-') } ?: EN
+            fun fromTag(tag: String): Lang {
+                val baseTag = tag.trim().substringBefore('-').substringBefore('_')
+                return entries.firstOrNull { it.tag.equals(baseTag, ignoreCase = true) } ?: EN
+            }
         }
     }
 
@@ -63,14 +80,11 @@ class AppLanguagePrefs @Inject constructor(
 
     /** The persisted language tag; [DEFAULT] when never set. */
     var tag: String
-        get() = prefs.getString(KEY_LANGUAGE, DEFAULT) ?: DEFAULT
-        private set(value) = prefs.edit().putString(KEY_LANGUAGE, value).apply()
+        get() = Lang.fromTag(prefs.getString(KEY_LANGUAGE, DEFAULT) ?: DEFAULT).tag
+        private set(value) = prefs.edit().putString(KEY_LANGUAGE, Lang.fromTag(value).tag).apply()
 
     /** The active language as a [Lang] enum (defaults to English). */
     val lang: Lang get() = Lang.fromTag(tag)
-
-    /** True when the active language lays out right-to-left (Persian). */
-    val isRtl: Boolean get() = lang == Lang.FA
 
     // ── Global "Disable IPv6" toggle (app Settings, applies to the TUN bridge)
     // ON (default): the DNS tunnel has no IPv6 egress, so AAAA answers are
@@ -83,10 +97,8 @@ class AppLanguagePrefs @Inject constructor(
 
     /** Push the saved toggle into the Go TUN bridge (call before StartTunBridge). */
     fun applyDisableIPv6ToBridge() {
-        try {
+        GoNativeLanguageState.runIfInitialized {
             com.masterdnsvpn.gomobile.mobile.Mobile.setTunDisableIPv6(disableIPv6)
-        } catch (_: Exception) {
-            // Bridge not loaded yet (non-TUN flows) — StartTunBridge callers apply it.
         }
     }
 
@@ -101,8 +113,7 @@ class AppLanguagePrefs @Inject constructor(
         val config = Configuration(base.resources.configuration)
         config.setLocale(locale)
         config.setLocales(LocaleList(locale))
-        // setLocales does NOT derive layout direction — set it explicitly so
-        // Persian (fa) lays out right-to-left across every Compose screen.
+        // Explicitly derive layout direction from the selected locale.
         config.setLayoutDirection(locale)
         return base.createConfigurationContext(config)
     }
@@ -113,18 +124,11 @@ class AppLanguagePrefs @Inject constructor(
      */
     fun setLanguage(newTag: String): Boolean {
         val normalized = Lang.fromTag(newTag).tag
-        if (normalized == tag) return false
-        tag = normalized
-
-        // Keep androidx per-app locales in sync so system UI (permission
-        // dialogs, share sheets) uses the same language where supported.
-        try {
-            AppCompatDelegate.setApplicationLocales(
-                LocaleListCompat.forLanguageTags(normalized)
-            )
-        } catch (_: Exception) {
-            // Not fatal — in-app resources are already handled by wrapContext.
-        }
+        val changed = normalized != tag
+        if (changed) tag = normalized
+        setGoLanguageIfInitialized(normalized)
+        if (!changed) return false
         return true
     }
+
 }

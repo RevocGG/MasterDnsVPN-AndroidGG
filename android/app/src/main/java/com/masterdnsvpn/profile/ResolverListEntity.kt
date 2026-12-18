@@ -2,6 +2,7 @@ package com.masterdnsvpn.profile
 
 import androidx.room.Dao
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
@@ -20,6 +21,7 @@ data class ResolverListEntity(
     @PrimaryKey val id: String,
     val name: String,
     val resolversText: String,
+    @ColumnInfo(defaultValue = "0")
     val isBestMatch: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long,

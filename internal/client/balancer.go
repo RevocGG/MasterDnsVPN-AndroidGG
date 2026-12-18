@@ -11,6 +11,7 @@ package client
 
 import (
 	"encoding/binary"
+	"math"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,7 @@ const (
 	BalancingLossThenLatency        = 6
 	BalancingLeastLossTopRandom     = 7
 	BalancingLeastLossTopRoundRobin = 8
+	BalancingCommonScore            = 9
 )
 
 type Connection struct {
@@ -43,12 +45,17 @@ type Connection struct {
 	// probe, valid OR rejected. Rejected probes zero out MTUResolveTime, so
 	// without this flag the UI scan progress (CheckedCount) could never reach
 	// 100% when a large share of resolvers is correctly rejected.
-	Probed            bool
-	UploadMTUBytes    int
-	UploadMTUChars    int
-	DownloadMTUBytes  int
-	MTUResolveTime    time.Duration
-	LastHealthCheckAt time.Time
+	Probed              bool
+	UploadMTUBytes      int
+	UploadMTUChars      int
+	DownloadMTUBytes    int
+	MTUResolveTime      time.Duration
+	LastHealthCheckAt   time.Time
+	BurstThroughputKBps float64
+	BurstLossRatio      float64
+	BurstSampleCount    uint64
+	BurstMeasured       bool
+	checkGeneration     uint64
 }
 
 type balancerStreamRouteState struct {
@@ -92,24 +99,94 @@ type Balancer struct {
 	pendingSize      atomic.Int32
 	pendingEvictRR   atomic.Uint32
 
-	mu           sync.RWMutex
-	log          *logger.Logger
-	connections  []Connection
-	indexByKey   map[string]int
-	activeIDs    []int
-	inactiveIDs  []int
-	stats        []*connectionStats
-	streamRoutes map[uint16]*balancerStreamRouteState
+	mu               sync.RWMutex
+	log              *logger.Logger
+	pool             *ResolverPool
+	onMetricsChanged func()
+	connections      []Connection
+	indexByKey       map[string]int
+	activeIDs        []int
+	inactiveIDs      []int
+	stats            []*connectionStats
+	streamRoutes     map[uint16]*balancerStreamRouteState
 
 	pendingShards [resolverPendingShardCount]balancerPendingShard
 
 	streamFailoverThreshold int
 	streamFailoverCooldown  time.Duration
 
-	autoDisableEnabled       bool
-	autoDisableTimeoutWindow time.Duration
-	confirmResolverDown      func(*Connection, time.Duration) bool
-	onResolverDisabled       func(*Connection, string)
+	autoDisableEnabled         bool
+	autoDisableTimeoutWindow   time.Duration
+	autoDisableMinObservations int
+	confirmResolverDown        func(*Connection, time.Duration) bool
+	onResolverDisabled         func(*Connection, string)
+}
+
+func (b *Balancer) SetResolverPool(pool *ResolverPool) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.pool = pool
+	statsByKey := make(map[string]*connectionStats, len(b.connections))
+	for i := range b.connections {
+		if i < len(b.stats) {
+			statsByKey[b.connections[i].Key] = b.stats[i]
+		}
+	}
+	b.mu.Unlock()
+	if pool != nil {
+		for key, stats := range statsByKey {
+			pool.SetStatsForKey(key, stats)
+		}
+	}
+}
+
+func (b *Balancer) SetMetricsChangedCallback(fn func()) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.onMetricsChanged = fn
+	b.mu.Unlock()
+}
+
+func (b *Balancer) notifyMetricsChanged() {
+	if b == nil {
+		return
+	}
+	b.mu.RLock()
+	fn := b.onMetricsChanged
+	b.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// setConnectionFromPool updates the balancer's routing index as a projection of
+// the authoritative pool state; it deliberately does not call back into pool.
+func (b *Balancer) setConnectionFromPool(conn Connection, active bool) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	idx, ok := b.indexByKey[conn.Key]
+	if ok {
+		stored := &b.connections[idx]
+		stored.IsValid = active
+		stored.Probed = conn.Probed
+		stored.UploadMTUBytes = conn.UploadMTUBytes
+		stored.UploadMTUChars = conn.UploadMTUChars
+		stored.DownloadMTUBytes = conn.DownloadMTUBytes
+		stored.MTUResolveTime = conn.MTUResolveTime
+		stored.LastHealthCheckAt = conn.LastHealthCheckAt
+		stored.BurstThroughputKBps = conn.BurstThroughputKBps
+		stored.BurstLossRatio = conn.BurstLossRatio
+		stored.BurstSampleCount = conn.BurstSampleCount
+		stored.BurstMeasured = conn.BurstMeasured
+		b.moveConnectionStateLocked(idx, active)
+	}
+	b.mu.Unlock()
 }
 
 type connectionStats struct {
@@ -159,13 +236,16 @@ func (b *Balancer) SetStreamFailoverConfig(threshold int, cooldown time.Duration
 	b.mu.Unlock()
 }
 
-func (b *Balancer) SetAutoDisableConfig(enabled bool, window time.Duration) {
+func (b *Balancer) SetAutoDisableConfig(enabled bool, window time.Duration, minObservations ...int) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	b.autoDisableEnabled = enabled
 	b.autoDisableTimeoutWindow = window
+	if len(minObservations) > 0 {
+		b.autoDisableMinObservations = max(0, minObservations[0])
+	}
 	b.mu.Unlock()
 }
 
@@ -238,12 +318,14 @@ func (b *Balancer) SetConnections(connections []*Connection) {
 }
 
 func (b *Balancer) ActiveCount() int {
+	if b!=nil { b.mu.RLock();pool:=b.pool;b.mu.RUnlock();if pool!=nil&&pool.TotalCount()>0{return pool.ActiveCount()} }
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return len(b.activeIDs)
 }
 
 func (b *Balancer) TotalCount() int {
+	if b!=nil { b.mu.RLock();pool:=b.pool;b.mu.RUnlock();if pool!=nil&&pool.TotalCount()>0{return pool.TotalCount()} }
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return len(b.connections)
@@ -255,6 +337,7 @@ func (b *Balancer) TotalCount() int {
 // valid. Connections still queued for their first probe are NOT counted, so
 // checked/total is a true 0→100% scan progress signal for the UI.
 func (b *Balancer) CheckedCount() int {
+	if b!=nil { b.mu.RLock();pool:=b.pool;b.mu.RUnlock();if pool!=nil&&pool.TotalCount()>0{return pool.CheckedCount()} }
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	n := 0
@@ -267,6 +350,7 @@ func (b *Balancer) CheckedCount() int {
 }
 
 func (b *Balancer) GetConnectionByKey(key string) (Connection, bool) {
+	if b!=nil { b.mu.RLock();pool:=b.pool;b.mu.RUnlock();if pool!=nil&&pool.TotalCount()>0{return pool.GetConnectionByKey(key)} }
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -282,6 +366,15 @@ func (b *Balancer) SetConnectionValidity(key string, valid bool) bool {
 }
 
 func (b *Balancer) SetConnectionValidityWithLog(key string, valid bool, logReactivated bool) bool {
+	if b != nil && b.pool != nil && b.pool.TotalCount() > 0 {
+		ok := b.pool.SetConnectionValidity(key, valid)
+		if ok && valid && logReactivated && b.log != nil {
+			if conn, found := b.pool.GetConnectionByKey(key); found {
+				b.log.Infof("<green>DNS Resolver Reactivated: <cyan>%s</cyan> <cyan>%s</cyan> | <cyan>%s</cyan></green>", conn.ResolverLabel, conn.Domain, conn.Resolver)
+			}
+		}
+		return ok
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -313,6 +406,15 @@ func (b *Balancer) SetConnectionValidityWithLog(key string, valid bool, logReact
 }
 
 func (b *Balancer) SetConnectionMTU(key string, uploadBytes int, uploadChars int, downloadBytes int) bool {
+	if b != nil && b.pool != nil && b.pool.TotalCount() > 0 {
+		if !b.pool.SetConnectionMTU(key, uploadBytes, uploadChars, downloadBytes) {
+			return false
+		}
+		if conn, ok := b.pool.GetConnectionByKey(key); ok {
+			b.setConnectionFromPool(conn, conn.IsValid)
+		}
+		return true
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -328,6 +430,9 @@ func (b *Balancer) SetConnectionMTU(key string, uploadBytes int, uploadChars int
 }
 
 func (b *Balancer) ApplyMTUProbeResult(key string, uploadBytes int, uploadChars int, downloadBytes int, resolveTime time.Duration, active bool) bool {
+	if b != nil && b.pool != nil && b.pool.TotalCount() > 0 {
+		return b.pool.ApplyMTUProbeResult(key,uploadBytes,uploadChars,downloadBytes,resolveTime,active)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -376,6 +481,7 @@ func (b *Balancer) ReportSuccess(serverKey string, rtt time.Duration) {
 		stats.rttCount.Add(1)
 	}
 	stats.applyHalfLife()
+	b.notifyMetricsChanged()
 }
 
 func (b *Balancer) ReportTimeout(serverKey string, now time.Time, window time.Duration, minActive int) bool {
@@ -385,6 +491,7 @@ func (b *Balancer) ReportTimeout(serverKey string, now time.Time, window time.Du
 	}
 	stats.lost.Add(1)
 	stats.applyHalfLife()
+	b.notifyMetricsChanged()
 
 	totalTimedOut, totalSent := stats.recordWindowTimeout(now, window)
 
@@ -396,7 +503,10 @@ func (b *Balancer) ReportTimeout(serverKey string, now time.Time, window time.Du
 		return false
 	}
 
-	minObservations := autoDisableMinObservationsForActiveCount(len(b.activeIDs), window)
+	minObservations := b.autoDisableMinObservations
+	if minObservations <= 0 {
+		minObservations = autoDisableMinObservationsForActiveCount(len(b.activeIDs), window)
+	}
 	if int(totalSent) < minObservations || totalTimedOut != totalSent {
 		b.mu.Unlock()
 		return false
@@ -424,29 +534,32 @@ func (b *Balancer) ReportTimeout(serverKey string, now time.Time, window time.Du
 	}
 
 	b.mu.Lock()
-	defer b.mu.Unlock()
-
 	conn, ok = b.connectionByKeyLocked(serverKey)
 	if !ok || !conn.IsValid {
+		b.mu.Unlock()
 		return false
 	}
-
-	conn.IsValid = false
+	connCopy = *conn
+	pool := b.pool
+	handler := b.onResolverDisabled
+	if pool == nil || pool.TotalCount() == 0 {
+		conn.IsValid = false
+		if idx, ok := b.indexByKey[serverKey]; ok {
+			b.moveConnectionStateLocked(idx, false)
+		}
+	}
 	stats.resetWindow()
 	b.clearPreferredResolverReferencesLocked(serverKey)
-
-	if idx, ok := b.indexByKey[serverKey]; ok {
-		b.moveConnectionStateLocked(idx, false)
+	log := b.log
+	b.mu.Unlock()
+	if pool != nil && pool.TotalCount() > 0 {
+		pool.SetConnectionValidity(serverKey, false)
 	}
-
-	if b.onResolverDisabled != nil {
-		handler := b.onResolverDisabled
-		handler(conn, "TIMEOUT")
+	if handler != nil {
+		handler(&connCopy, "TIMEOUT")
 	}
-
-	if b.log != nil {
-		b.log.Warnf("<red>DNS Resolver disabled (100%% Loss): <cyan>%s</cyan> <cyan>%s</cyan>) | <cyan>%s</cyan> | Remaining: <cyan>%d</cyan></red>",
-			conn.ResolverLabel, conn.Domain, conn.Resolver, len(b.activeIDs))
+	if log != nil {
+		log.Warnf("Resolver disabled after confirmed timeouts: %s (%s)", connCopy.ResolverLabel, connCopy.Domain)
 	}
 
 	return true
@@ -791,6 +904,14 @@ func (b *Balancer) SeedConservativeStats(serverKey string) {
 }
 
 func (b *Balancer) GetBestConnection() (Connection, bool) {
+	if b != nil {
+		b.mu.RLock()
+		pool, strategy := b.pool, b.strategy
+		b.mu.RUnlock()
+		if pool != nil && pool.TotalCount() > 0 && strategy == BalancingCommonScore {
+			return pool.BestConnection("")
+		}
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -823,6 +944,14 @@ func (b *Balancer) GetBestConnection() (Connection, bool) {
 }
 
 func (b *Balancer) GetBestConnectionExcluding(excludeKey string) (Connection, bool) {
+	if b != nil {
+		b.mu.RLock()
+		pool, strategy := b.pool, b.strategy
+		b.mu.RUnlock()
+		if pool != nil && pool.TotalCount() > 0 && strategy == BalancingCommonScore {
+			return pool.BestConnection(excludeKey)
+		}
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -861,18 +990,21 @@ func (b *Balancer) GetBestConnectionExcluding(excludeKey string) (Connection, bo
 }
 
 func (b *Balancer) ActiveConnections() []Connection {
+	if b!=nil { b.mu.RLock();pool:=b.pool;b.mu.RUnlock();if pool!=nil&&pool.TotalCount()>0{return pool.ActiveResolvers()} }
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.connectionsByIDsLocked(b.activeIDs)
 }
 
 func (b *Balancer) InactiveConnections() []Connection {
+	if b!=nil { b.mu.RLock();pool:=b.pool;b.mu.RUnlock();if pool!=nil&&pool.TotalCount()>0{return pool.InactiveConnections()} }
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.connectionsByIDsLocked(b.inactiveIDs)
 }
 
 func (b *Balancer) AllConnections() []Connection {
+	if b!=nil { b.mu.RLock();pool:=b.pool;b.mu.RUnlock();if pool!=nil&&pool.TotalCount()>0{return pool.AllConnections()} }
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -892,6 +1024,48 @@ type ResolverQuality struct {
 	Acked    uint64
 	Lost     uint64
 	AvgRTTms float64
+}
+
+// ResolverEvaluation is the live core evaluation associated with a resolver.
+type ResolverEvaluation struct {
+	Resolver string
+	Port     int
+	IsValid  bool
+	Sent     uint64
+	Acked    uint64
+	Lost     uint64
+	Snapshot ResolverEvaluationSnapshot
+}
+
+// GetResolverEvaluations returns the same canonical evaluations used by
+// Common Score selection, for diagnostics and mobile presentation.
+func (b *Balancer) GetResolverEvaluations() []ResolverEvaluation {
+	if b == nil {
+		return nil
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	out := make([]ResolverEvaluation, 0, len(b.connections))
+	for i, conn := range b.connections {
+		var sent, acked, lost uint64
+		var stats *connectionStats
+		if i < len(b.stats) && b.stats[i] != nil {
+			stats = b.stats[i]
+			sent, acked, lost, _, _ = stats.snapshot()
+		}
+		evaluation := evaluateConnectionObservation(conn, stats)
+		out = append(out, ResolverEvaluation{
+			Resolver: conn.Resolver,
+			Port:     conn.ResolverPort,
+			IsValid:  conn.IsValid,
+			Sent:     sent,
+			Acked:    acked,
+			Lost:     lost,
+			Snapshot: evaluation,
+		})
+	}
+	return out
 }
 
 // GetResolverQuality returns a read-only snapshot of per-resolver quality
@@ -1628,6 +1802,12 @@ func (b *Balancer) GetUniqueConnections(requiredCount int) []Connection {
 	if b == nil {
 		return nil
 	}
+	b.mu.RLock()
+	pool, strategy := b.pool, b.strategy
+	b.mu.RUnlock()
+	if pool != nil && pool.TotalCount() > 0 && strategy == BalancingCommonScore {
+		return pool.BestConnections(requiredCount)
+	}
 
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -1664,6 +1844,7 @@ func (b *Balancer) getUniqueConnectionsLocked(requiredCount int) []Connection {
 }
 
 func (b *Balancer) selectTargetByStrategyLocked() (Connection, bool) {
+	if b.strategy==BalancingCommonScore && b.pool!=nil && b.pool.TotalCount()>0 { return b.pool.BestConnection("") }
 	selected := b.getUniqueConnectionsLocked(1)
 	if len(selected) == 0 {
 		return Connection{}, false
@@ -1672,6 +1853,7 @@ func (b *Balancer) selectTargetByStrategyLocked() (Connection, bool) {
 }
 
 func (b *Balancer) getBestConnectionExcludingLocked(excludeKey string) (Connection, bool) {
+	if b.strategy==BalancingCommonScore && b.pool!=nil && b.pool.TotalCount()>0 { return b.pool.BestConnection(excludeKey) }
 	switch b.strategy {
 	case BalancingRandom:
 		ordered := b.rotatedActiveIndicesLocked(1)
@@ -1870,7 +2052,7 @@ func (b *Balancer) hasLossSignalLocked() bool {
 			continue
 		}
 		sent, _, _, _, _ := stats.snapshot()
-		if sent >= 5 {
+		if sent > 0 {
 			return true
 		}
 	}
@@ -1884,7 +2066,7 @@ func (b *Balancer) hasLatencySignalLocked() bool {
 			continue
 		}
 		_, _, _, _, count := stats.snapshot()
-		if count >= 5 {
+		if count > 0 {
 			return true
 		}
 	}
@@ -1903,9 +2085,41 @@ func (b *Balancer) strategyScorerLocked() (func(int) uint64, bool) {
 		return b.latencyScoreLocked, b.hasLatencySignalLocked()
 	case BalancingHybridScore:
 		return b.hybridScoreLocked, b.hasHybridSignalLocked()
+	case BalancingCommonScore:
+		return b.commonScoreLocked, b.hasCommonScoreSignalLocked()
 	default:
 		return nil, false
 	}
+}
+
+func (b *Balancer) hasCommonScoreSignalLocked() bool {
+	for _, idx := range b.activeIDs {
+		if b.commonScoreValueLocked(idx) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Balancer) commonScoreLocked(idx int) uint64 {
+	score := b.commonScoreValueLocked(idx)
+	if score <= 0 {
+		return ^uint64(0)
+	}
+	// Non-negative IEEE-754 values have the same ordering as their bit pattern.
+	// Invert it because the shared balancer selector minimizes scores.
+	return ^math.Float64bits(score)
+}
+
+func (b *Balancer) commonScoreValueLocked(idx int) float64 {
+	if idx < 0 || idx >= len(b.connections) {
+		return 0
+	}
+	var stats *connectionStats
+	if idx < len(b.stats) {
+		stats = b.stats[idx]
+	}
+	return evaluateConnectionObservation(b.connections[idx], stats).CompositeScore
 }
 
 type balancerPoolPick int
@@ -1951,7 +2165,7 @@ func (b *Balancer) pickFromPoolLocked(pool []Connection, pick balancerPoolPick) 
 }
 
 func (b *Balancer) limitConnectionPoolLocked(pool []Connection, count int, pick balancerPoolPick) []Connection {
-	if len(pool) == 0 {
+	if len(pool) == 0 || count <= 0 {
 		return nil
 	}
 	if count >= len(pool) {
@@ -1965,7 +2179,15 @@ func (b *Balancer) limitConnectionPoolLocked(pool []Connection, count int, pick 
 		}
 		return ordered[:count]
 	}
-	return pool[:count]
+	if count == 1 {
+		pool[0] = pool[b.nextRandom()%uint64(len(pool))]
+		return pool[:1:1]
+	}
+	for i := 0; i < count; i++ {
+		j := i + int(b.nextRandom()%uint64(len(pool)-i))
+		pool[i], pool[j] = pool[j], pool[i]
+	}
+	return pool[:count:count]
 }
 
 func (b *Balancer) lossThenLatencyCandidatesLocked(excludeKey string) []Connection {
@@ -1973,6 +2195,7 @@ func (b *Balancer) lossThenLatencyCandidatesLocked(excludeKey string) []Connecti
 		idx     int
 		loss    uint64
 		latency uint64
+		hasRTT  bool
 	}
 
 	if !b.hasHybridSignalLocked() || len(b.activeIDs) == 0 {
@@ -1987,10 +2210,15 @@ func (b *Balancer) lossThenLatencyCandidatesLocked(excludeKey string) []Connecti
 		}
 		loss := b.lossScoreLocked(idx)
 		latency := b.hybridLatencyPenaltyLocked(idx)
+		hasRTT := false
+		if idx >= 0 && idx < len(b.stats) && b.stats[idx] != nil {
+			_, _, _, _, count := b.stats[idx].snapshot()
+			hasRTT = count > 0
+		}
 		if loss < bestLoss {
 			bestLoss = loss
 		}
-		candidates = append(candidates, candidate{idx: idx, loss: loss, latency: latency})
+		candidates = append(candidates, candidate{idx: idx, loss: loss, latency: latency, hasRTT: hasRTT})
 	}
 	if len(candidates) == 0 {
 		return nil
@@ -2009,12 +2237,19 @@ func (b *Balancer) lossThenLatencyCandidatesLocked(excludeKey string) []Connecti
 			continue
 		}
 		lossShortlist = append(lossShortlist, cand)
-		if cand.latency < bestLatency {
+		if cand.hasRTT && cand.latency < bestLatency {
 			bestLatency = cand.latency
 		}
 	}
 	if len(lossShortlist) == 0 {
 		return nil
+	}
+	if bestLatency == ^uint64(0) {
+		selected := make([]Connection, 0, len(lossShortlist))
+		for _, cand := range lossShortlist {
+			selected = append(selected, b.connections[cand.idx])
+		}
+		return selected
 	}
 
 	latencyTolerance := latencyToleranceForTier(bestLatency)
@@ -2022,10 +2257,9 @@ func (b *Balancer) lossThenLatencyCandidatesLocked(excludeKey string) []Connecti
 
 	selected := make([]Connection, 0, len(lossShortlist))
 	for _, cand := range lossShortlist {
-		if cand.latency > latencyCutoff {
-			continue
+		if !cand.hasRTT || cand.latency <= latencyCutoff {
+			selected = append(selected, b.connections[cand.idx])
 		}
-		selected = append(selected, b.connections[cand.idx])
 	}
 	if len(selected) > 0 {
 		return selected
@@ -2097,13 +2331,10 @@ func (b *Balancer) leastLossTopTierCandidatesLocked(excludeKey string) []Connect
 
 func (b *Balancer) lossScoreLocked(idx int) uint64 {
 	if idx < 0 || idx >= len(b.stats) || b.stats[idx] == nil {
-		return 200 // Use a more neutral default for unknown
+		return 0
 	}
 	sent, _, lost, _, _ := b.stats[idx].snapshot()
-	if sent < 5 {
-		return 200 // Initial probation
-	}
-	if lost == 0 {
+	if sent == 0 || lost == 0 {
 		return 0
 	}
 	return (lost * 1000) / sent
@@ -2114,7 +2345,7 @@ func (b *Balancer) latencyScoreLocked(idx int) uint64 {
 		return 999000
 	}
 	_, _, _, sum, count := b.stats[idx].snapshot()
-	if count < 5 {
+	if count == 0 {
 		return 999000
 	}
 	return sum / count

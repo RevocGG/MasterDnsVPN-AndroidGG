@@ -342,6 +342,9 @@ fun ProfileEditScreen(
                 ProfileDoubleField("STREAM_RESOLVER_FAILOVER_COOLDOWN", profile.streamResolverFailoverCooldownSec) {
                     vm.update { copy(streamResolverFailoverCooldownSec = it) }
                 }
+                SwitchRow("AUTO_SAVE_RANKED_RESOLVERS", profile.autoSaveRankedResolvers) {
+                    vm.update { copy(autoSaveRankedResolvers = it) }
+                }
                 SwitchRow("RECHECK_INACTIVE_SERVERS_ENABLED", profile.recheckInactiveServersEnabled) {
                     vm.update { copy(recheckInactiveServersEnabled = it) }
                 }
@@ -381,6 +384,30 @@ fun ProfileEditScreen(
                 ProfileIntField("MTU_TEST_RETRIES", profile.mtuTestRetries) { vm.update { copy(mtuTestRetries = it) } }
                 ProfileDoubleField("MTU_TEST_TIMEOUT", profile.mtuTestTimeout) { vm.update { copy(mtuTestTimeout = it) } }
                 ProfileIntField("MTU_TEST_PARALLELISM", profile.mtuTestParallelism) { vm.update { copy(mtuTestParallelism = it) } }
+                SwitchRow("MICRO_BURST_TEST_ENABLED", profile.microBurstTestEnabled) {
+                    vm.update { copy(microBurstTestEnabled = it) }
+                }
+                ProfileIntField("MICRO_BURST_PACKET_COUNT", profile.microBurstPacketCount) {
+                    vm.update { copy(microBurstPacketCount = it) }
+                }
+                ProfileIntField("MICRO_BURST_PARALLELISM", profile.microBurstParallelism) {
+                    vm.update { copy(microBurstParallelism = it) }
+                }
+                ProfileIntField("MAX_ACTIVE_RESOLVERS", profile.maxActiveResolvers) {
+                    vm.update { copy(maxActiveResolvers = it) }
+                }
+                ProfileDoubleField("MIN_BURST_THROUGHPUT_KBPS", profile.minBurstThroughputKBps) {
+                    vm.update { copy(minBurstThroughputKBps = it) }
+                }
+                ProfileDoubleField("MAX_BURST_LOSS_RATIO", profile.maxBurstLossRatio) {
+                    vm.update { copy(maxBurstLossRatio = it) }
+                }
+                SwitchRow("RECHECK_BURST_TEST_ENABLED", profile.recheckBurstTestEnabled) {
+                    vm.update { copy(recheckBurstTestEnabled = it) }
+                }
+                ProfileIntField("RECHECK_BURST_PACKET_COUNT", profile.recheckBurstPacketCount) {
+                    vm.update { copy(recheckBurstPacketCount = it) }
+                }
                 SwitchRow("SAVE_MTU_SERVERS_TO_FILE", profile.saveMtuServersToFile) {
                     vm.update { copy(saveMtuServersToFile = it) }
                 }
@@ -481,6 +508,9 @@ fun ProfileEditScreen(
                 ProfileDoubleField("PING_WARM_THRESHOLD_SECONDS", profile.pingWarmThresholdSeconds) { vm.update { copy(pingWarmThresholdSeconds = it) } }
                 ProfileDoubleField("PING_COOL_THRESHOLD_SECONDS", profile.pingCoolThresholdSeconds) { vm.update { copy(pingCoolThresholdSeconds = it) } }
                 ProfileDoubleField("PING_COLD_THRESHOLD_SECONDS", profile.pingColdThresholdSeconds) { vm.update { copy(pingColdThresholdSeconds = it) } }
+                ProfileDoubleField("RUNTIME_STATS_INTERVAL_SECONDS", profile.runtimeStatsIntervalSeconds) {
+                    vm.update { copy(runtimeStatsIntervalSeconds = it) }
+                }
             }
 
             // ── Section 8: ARQ Reliability & Packing ──────────────────────────

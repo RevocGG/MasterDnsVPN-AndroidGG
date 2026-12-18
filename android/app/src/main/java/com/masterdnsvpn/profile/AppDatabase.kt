@@ -227,6 +227,23 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
     }
 }
 
+val MIGRATION_16_17 = object : Migration(16, 17) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE profiles ADD COLUMN autoSaveRankedResolvers INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN fdControlUnixSocket TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN microBurstTestEnabled INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN microBurstPacketCount INTEGER NOT NULL DEFAULT 6")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN microBurstParallelism INTEGER NOT NULL DEFAULT 8")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN maxActiveResolvers INTEGER NOT NULL DEFAULT 15")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN minBurstThroughputKBps REAL NOT NULL DEFAULT 0.0")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN maxBurstLossRatio REAL NOT NULL DEFAULT 0.20")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN recheckBurstTestEnabled INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN recheckBurstPacketCount INTEGER NOT NULL DEFAULT 4")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN interactiveStatsEnabled INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE profiles ADD COLUMN runtimeStatsIntervalSeconds REAL NOT NULL DEFAULT 60.0")
+    }
+}
+
 val MIGRATION_15_16 = object : Migration(15, 16) {
     override fun migrate(db: SupportSQLiteDatabase) {
         // User-managed named resolver lists (incl. the auto "Best Match" list).
@@ -246,7 +263,7 @@ val MIGRATION_15_16 = object : Migration(15, 16) {
 
 @Database(
     entities = [ProfileEntity::class, MetaProfileEntity::class, ResolverListEntity::class],
-    version = 16,
+    version = 17,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

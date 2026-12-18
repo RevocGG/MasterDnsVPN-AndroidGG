@@ -12,6 +12,7 @@
 package client
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"net"
@@ -25,7 +26,7 @@ const (
 	// RuntimeUDPReadBufferSize defines the maximum size of the UDP read buffer.
 	RuntimeUDPReadBufferSize         = 65535
 	runtimeUDPMaxMismatchedResponses = 64
-	runtimeUDPDrainGrace             = time.Millisecond
+	runtimeUDPDrainGrace             = 10 * time.Millisecond
 
 	// pooledConnMaxAge is the maximum time a UDP connection can remain idle in
 	// the resolver pool before it is discarded and re-dialed. Stale connections can have their
@@ -64,6 +65,16 @@ func (c *Client) drainStaleUDPResponses(conn *net.UDPConn, buffer []byte) error 
 // exchangeUDPQueryWithConn sends one UDP packet through the provided connection
 // and waits for a response with a matching DNS transaction ID.
 func (c *Client) exchangeUDPQueryWithConn(conn *net.UDPConn, packet []byte, timeout time.Duration) ([]byte, error) {
+	return c.exchangeUDPQueryContext(context.Background(), conn, packet, timeout)
+}
+
+func (c *Client) exchangeUDPQueryContext(ctx context.Context, conn *net.UDPConn, packet []byte, timeout time.Duration) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(packet) < 2 {
 		return nil, errors.New("malformed dns query")
 	}
@@ -74,8 +85,16 @@ func (c *Client) exchangeUDPQueryWithConn(conn *net.UDPConn, packet []byte, time
 	defer func() {
 		_ = conn.SetDeadline(time.Time{})
 	}()
+	stopCancellation := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stopCancellation()
 
 	if err := c.drainStaleUDPResponses(conn, buffer); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -85,10 +104,19 @@ func (c *Client) exchangeUDPQueryWithConn(conn *net.UDPConn, packet []byte, time
 	}
 
 	if _, err := conn.Write(packet); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	if err := conn.SetReadDeadline(writeDeadline); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -97,6 +125,9 @@ func (c *Client) exchangeUDPQueryWithConn(conn *net.UDPConn, packet []byte, time
 	for {
 		n, err := conn.Read(buffer)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, err
 		}
 
@@ -137,10 +168,17 @@ func (c *Client) sendOneWayDNSQuery(resolver Connection, packet []byte, deadline
 // getUDPConn retrieves a UDP connection from the pool for the specified resolver.
 // If no connection is available in the pool, it dials a new one.
 func (c *Client) getUDPConn(resolverLabel string) (*net.UDPConn, error) {
+	// Session policy synchronization may update worker and buffer settings while
+	// a late session-init racer is creating a resolver socket pool. Read the
+	// effective capacity under the same lock, before taking resolverConnsMu.
+	c.initStateMu.Lock()
+	poolSize := c.cfg.EffectiveResolverUDPConnectionPoolSize()
+	c.initStateMu.Unlock()
+
 	c.resolverConnsMu.Lock()
 	pool, ok := c.resolverConns[resolverLabel]
 	if !ok {
-		pool = make(chan pooledUDPConn, c.cfg.EffectiveResolverUDPConnectionPoolSize())
+		pool = make(chan pooledUDPConn, poolSize)
 		c.resolverConns[resolverLabel] = pool
 	}
 	c.resolverConnsMu.Unlock()
@@ -279,7 +317,7 @@ func (c *Client) exchangeUDPQuery(transport *udpQueryTransport, packet []byte, t
 }
 
 // exchangeDNSOverConnection sends a DNS query and returns the extracted VPN packet.
-func (c *Client) exchangeDNSOverConnection(conn Connection, query []byte, timeout time.Duration) (VpnProto.Packet, error) {
+func (c *Client) exchangeDNSOverConnection(conn Connection, query []byte, base64Reply bool, timeout time.Duration) (VpnProto.Packet, error) {
 	udpConn, err := c.getUDPConn(conn.ResolverLabel)
 	if err != nil {
 		return VpnProto.Packet{}, err
@@ -293,7 +331,7 @@ func (c *Client) exchangeDNSOverConnection(conn Connection, query []byte, timeou
 
 	c.putUDPConn(conn.ResolverLabel, udpConn)
 
-	packet, err := dnsparser.ExtractVPNResponse(response, c.responseMode == mtuProbeBase64Reply)
+	packet, err := dnsparser.ExtractVPNResponse(response, base64Reply)
 	if err != nil {
 		return VpnProto.Packet{}, err
 	}

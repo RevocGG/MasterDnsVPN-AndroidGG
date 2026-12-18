@@ -39,7 +39,8 @@ const (
 )
 
 func (c *Client) InitializeSession(maxAttempts int) error {
-	if c.syncedUploadMTU <= 0 || c.syncedDownloadMTU <= 0 {
+	uploadMTU, downloadMTU := c.syncedMTUs()
+	if uploadMTU <= 0 || downloadMTU <= 0 {
 		return ErrSessionInitFailed
 	}
 
@@ -58,6 +59,15 @@ func (c *Client) InitializeSession(maxAttempts int) error {
 	return ErrSessionInitFailed
 }
 
+func (c *Client) syncedMTUs() (upload, download int) {
+	if c == nil {
+		return 0, 0
+	}
+	c.initStateMu.Lock()
+	defer c.initStateMu.Unlock()
+	return c.syncedUploadMTU, c.syncedDownloadMTU
+}
+
 func (c *Client) initializeSessionRequest() error {
 	conn, initPayload, verifyCode, err := c.nextSessionInitAttempt()
 	if err != nil {
@@ -70,10 +80,16 @@ func (c *Client) initializeSessionRequest() error {
 	if err != nil {
 		return ErrSessionInitFailed
 	}
+	// Each racing response uses the reply mode encoded in this exact init
+	// payload; the accepted session mode may be changed by another racer.
+	base64Reply := initPayload[0] == mtuProbeBase64Reply
 
 	// Intra-Resolver Racing: Send 3 parallel requests to the same selected resolver.
 	// We staggered each attempt by 100ms.
-	const racingCount = 3
+	racingCount := c.cfg.SessionInitRacingCount
+	if racingCount < 1 {
+		racingCount = 1
+	}
 	const staggerDelay = 100 * time.Millisecond
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -96,7 +112,7 @@ func (c *Client) initializeSessionRequest() error {
 		}
 
 		go func() {
-			packet, err := c.exchangeDNSOverConnection(conn, query, c.mtuTestTimeout*3)
+			packet, err := c.exchangeDNSOverConnection(conn, query, base64Reply, c.mtuTestTimeout*3)
 			select {
 			case resChan <- result{err: err, packet: packet}:
 			case <-ctx.Done():
@@ -258,6 +274,9 @@ func (c *Client) syncSessionPolicyDerivedState() {
 	if c.syncedDownloadMTU > 0 {
 		c.syncedDownloadMTU = min(c.syncedDownloadMTU, c.cfg.MaxDownloadMTU)
 	}
+	if c.pool != nil {
+		c.pool.SetSessionMTU(c.syncedUploadMTU, c.syncedDownloadMTU)
+	}
 
 	c.closeResolverConnPools()
 
@@ -265,8 +284,8 @@ func (c *Client) syncSessionPolicyDerivedState() {
 		return
 	}
 
-	c.plannerQueue = make(chan plannerTask, max(24, c.cfg.RX_TX_Workers*24))
-	c.encodedTXChannel = make(chan writerTask, max(24, c.cfg.RX_TX_Workers*24))
+	c.plannerQueue = make(chan plannerTask, c.cfg.EffectiveTXChannelSize())
+	c.encodedTXChannel = make(chan writerTask, c.cfg.EffectiveTXChannelSize())
 	c.rxChannel = make(chan asyncReadPacket, c.cfg.EffectiveRXChannelSize())
 	c.orphanQueue = mlq.New[VpnProto.Packet](c.cfg.EffectiveOrphanQueueInitialCapacity())
 	c.dnsResponses = fragmentStore.New[dnsFragmentKey](c.cfg.EffectiveDNSResponseFragmentStoreCap())

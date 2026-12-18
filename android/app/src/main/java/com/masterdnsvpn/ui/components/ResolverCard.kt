@@ -313,8 +313,13 @@ private fun ResolverListRow(
                 )
                 if (list.isBestMatch && bestMatchScoreRows.isNotEmpty()) {
                     val top = bestMatchScoreRows.take(3)
+                    val scoreLabels = mutableListOf<String>()
+                    for (row in top) {
+                        val score = stringResource(R.string.resolver_best_score, row.score, row.rttMs)
+                        scoreLabels.add("${row.resolver} ($score)")
+                    }
                     Text(
-                        top.joinToString("  ·  ") { "${it.resolver} (${it.score}%)" },
+                        scoreLabels.joinToString("  ·  "),
                         color = TealLight.copy(alpha = 0.8f),
                         fontSize = 10.sp,
                         maxLines = 1,

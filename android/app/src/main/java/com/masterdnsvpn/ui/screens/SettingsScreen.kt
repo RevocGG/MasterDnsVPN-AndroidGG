@@ -83,10 +83,10 @@ fun SettingsScreen(
                                             ),
                                         )
                                         cover.animate().alpha(1f).setDuration(180)
-                                            .withEndAction { act.recreate() }
+                                            .withEndAction { restartActivityForLocale(act) }
                                             .start()
                                     } else {
-                                        act.recreate()
+                                        restartActivityForLocale(act)
                                     }
                                 }
                             }
@@ -199,7 +199,7 @@ private fun LanguageMenuItem(
                     )
                 }
                 // Current language shown in its own script so it is always readable.
-                Text(current.nativeName, color = TealLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(languageName(current), color = TealLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
@@ -233,7 +233,7 @@ private fun LanguageMenuItem(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                lang.nativeName,
+                                languageName(lang),
                                 color = if (lang.tag == currentTag) TealLight else TextPrimary,
                                 fontWeight = if (lang.tag == currentTag) FontWeight.Bold else FontWeight.Normal,
                                 fontSize = 14.sp,
@@ -248,6 +248,24 @@ private fun LanguageMenuItem(
             }
         }
     }
+}
+
+@Composable
+private fun languageName(language: AppLanguagePrefs.Lang): String =
+    language.nativeName ?: stringResource(R.string.language_fa)
+
+private fun restartActivityForLocale(activity: android.app.Activity) {
+    if (System.getProperty("winapk.runtime.exe").isNullOrBlank()) {
+        activity.recreate()
+        return
+    }
+
+    // Win.apk logs show Activity.recreate() scheduling a relaunch that never
+    // completes; starting a fresh activity avoids that runtime-specific path.
+    val intent = android.content.Intent(activity, com.masterdnsvpn.MainActivity::class.java)
+    activity.startActivity(intent)
+    activity.finish()
+    activity.overridePendingTransition(0, 0)
 }
 
 @Composable

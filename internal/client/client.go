@@ -37,6 +37,7 @@ type Client struct {
 	log      *logger.Logger
 	codec    *security.Codec
 	balancer *Balancer
+	pool     *ResolverPool
 
 	successMTUChecks  bool
 	udpBufferPool     sync.Pool
@@ -86,6 +87,8 @@ type Client struct {
 	sessionResetPending   atomic.Bool
 	runtimeResetPending   atomic.Bool
 	resolverHealthStarted atomic.Bool
+	runtimeStatsStarted   atomic.Bool
+	rankedWriter          *RankedPersistenceWriter
 	sessionResetSignal    chan struct{}
 	rxDroppedPackets      atomic.Uint64
 	lastRXDropLogUnix     atomic.Int64
@@ -121,7 +124,8 @@ type Client struct {
 	writerQueueSpaceSignal  chan struct{}
 
 	// Autonomous Ping Manager
-	pingManager *PingManager
+	pingManager       *PingManager
+	backgroundLimiter *BackgroundQueryLimiter
 
 	// DNS Management
 	localDNSCache          *dnsCache.Store
@@ -249,6 +253,7 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		log:                 log,
 		codec:               codec,
 		balancer:            NewBalancer(cfg.ResolverBalancingStrategy, log),
+		pool:                NewResolverPool(cfg.MaxActiveResolvers, log),
 		uploadCompression:   uint8(cfg.UploadCompressionType),
 		downloadCompression: uint8(cfg.DownloadCompressionType),
 		mtuCryptoOverhead:   mtuCryptoOverhead(cfg.DataEncryptionMethod),
@@ -277,8 +282,8 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		tunnelRX_TX_Workers:     cfg.RX_TX_Workers,
 		tunnelProcessWorkers:    cfg.TunnelProcessWorkers,
 		tunnelPacketTimeout:     time.Duration(cfg.TunnelPacketTimeoutSec * float64(time.Second)),
-		plannerQueue:            make(chan plannerTask, max(24, cfg.RX_TX_Workers*24)),
-		encodedTXChannel:        make(chan writerTask, max(24, cfg.RX_TX_Workers*24)),
+		plannerQueue:            make(chan plannerTask, cfg.EffectiveTXChannelSize()),
+		encodedTXChannel:        make(chan writerTask, cfg.EffectiveTXChannelSize()),
 		rxChannel:               make(chan asyncReadPacket, cfg.EffectiveRXChannelSize()),
 		active_streams:          make(map[uint16]*Stream_client),
 		recentlyClosedStreams:   make(map[uint16]time.Time),
@@ -298,9 +303,31 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 		localDNSCachePath:      cfg.LocalDNSCachePath(),
 		localDNSCacheFlushTick: time.Duration(cfg.LocalDNSCacheFlushSec) * time.Second,
 		orphanQueue:            mlq.New[VpnProto.Packet](cfg.EffectiveOrphanQueueInitialCapacity()),
+		backgroundLimiter:      NewBackgroundQueryLimiter(time.Duration(cfg.RecheckServerIntervalSeconds * float64(time.Second))),
 		sessionResetSignal:     make(chan struct{}, 1),
 		socksRateLimit:         newSocksRateLimiter(),
 	}
+	if cfg.AutoSaveRankedResolvers {
+		maxRanked := max(32, cfg.MaxActiveResolvers*2)
+		c.rankedWriter = newRankedPersistenceWriter(RankedPersistenceConfig{
+			Enabled:       true,
+			ResolversPath: cfg.ResolversPath(),
+			MaxRanked:     maxRanked,
+		}, log, func(maxCount int) []config.ResolverAddress {
+			if c.pool == nil {
+				return nil
+			}
+			return c.pool.RankedEndpoints(maxCount)
+		}, nil)
+	}
+	c.pool.SetOnChange(func(conn Connection, active bool) {
+		if c.balancer != nil {
+			c.balancer.setConnectionFromPool(conn, active)
+		}
+		c.NotifyRankedResolversDirty()
+	})
+	c.balancer.SetResolverPool(c.pool)
+	c.balancer.SetMetricsChangedCallback(c.NotifyRankedResolversDirty)
 
 	if c.streamResolverFailoverResendThreshold < 1 {
 		c.streamResolverFailoverResendThreshold = 1
@@ -314,6 +341,7 @@ func New(cfg config.ClientConfig, log *logger.Logger, codec *security.Codec) *Cl
 	c.balancer.SetAutoDisableConfig(
 		cfg.AutoDisableTimeoutServers,
 		time.Duration(cfg.AutoDisableTimeoutWindowSeconds*float64(time.Second)),
+		cfg.AutoDisableMinObservations,
 	)
 	c.balancer.SetResolverDownConfirmHandler(func(conn *Connection, window time.Duration) bool {
 		return c.confirmResolverDown(conn, window)
@@ -344,6 +372,7 @@ func (c *Client) nextSessionInitRetryDelay(failures int) time.Duration {
 
 // Run starts the main execution loop of the client.
 func (c *Client) Run(ctx context.Context) error {
+	defer c.Close()
 	c.successMTUChecks = false
 	c.log.Infof("\U0001F504 <cyan>Starting main runtime loop...</cyan>")
 	sessionInitRetryDelay := time.Duration(0)
@@ -421,6 +450,9 @@ func (c *Client) Run(ctx context.Context) error {
 				if err := c.StartAsyncRuntime(ctx); err != nil {
 					c.log.Errorf("<red>❌ Async Runtime failed to launch: %v</red>", err)
 					return err
+				}
+				if (c.cfg.RuntimeStatsIntervalSeconds > 0 || c.cfg.InteractiveStatsEnabled) && c.runtimeStatsStarted.CompareAndSwap(false, true) {
+					go c.runRuntimeStatsLoop(ctx)
 				}
 
 				c.InitVirtualStream0()

@@ -100,8 +100,11 @@ class MonitorViewModel @Inject constructor(
         val wireTxDelta = (wireTx - prevWireTx).coerceAtLeast(0)
 
         // TUN bridge bandwidth (only non-zero when TUN mode VPN is active).
-        val tunActive = bridge.isTunBridgeRunning()
-        val (up, down) = bridge.getBandwidth()
+        val runningProfileIds = tunnelStateManager.runningProfileIds.value.toSet()
+        val runningMetaIds = tunnelStateManager.runningMetaIds.value.toSet()
+        val hasRunningTunnel = runningProfileIds.isNotEmpty() || runningMetaIds.isNotEmpty()
+        val tunActive = hasRunningTunnel && bridge.isTunBridgeRunning()
+        val (up, down) = if (hasRunningTunnel) bridge.getBandwidth() else 0L to 0L
         val tunUpDelta = (up - prevUpload).coerceAtLeast(0)
         val tunDownDelta = (down - prevDownload).coerceAtLeast(0)
 
@@ -131,7 +134,7 @@ class MonitorViewModel @Inject constructor(
         }
 
         // Persist per-profile bandwidth to SharedPreferences.
-        val currentRunning = tunnelStateManager.runningProfileIds.value.toSet()
+        val currentRunning = runningProfileIds
         if (currentRunning.isNotEmpty()) {
             if (tunActive) {
                 // TUN mode: save TUN delta as session bytes, wire delta as protocol overhead.
@@ -243,9 +246,8 @@ class MonitorViewModel @Inject constructor(
                 try {
                     if (id == com.masterdnsvpn.profile.BEST_MATCH_LIST_ID) {
                         // Shared _best_match dir (same source the services use).
-                        com.masterdnsvpn.gomobile.mobile.Mobile.readBestMatchGlobalText(
-                            appContext.filesDir.absolutePath
-                        ).takeIf { it.isNotBlank() }
+                        com.masterdnsvpn.profile.BestMatchFile.read(appContext.filesDir)
+                            .takeIf { it.isNotBlank() }
                     } else {
                         repo.getResolverList(id)?.resolversText?.takeIf { it.isNotBlank() }
                     }

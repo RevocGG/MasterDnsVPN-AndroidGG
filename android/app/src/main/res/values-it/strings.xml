@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MasterDnsVPN-GG</string>
+    <string name="language_fa">Persiano</string>
+
+    <string name="state_connected">Connesso</string>
+    <string name="state_connecting">Connessione…</string>
+    <string name="state_disconnected">Disconnesso</string>
+    <string name="state_error">Errore</string>
+    <string name="mode_socks5_proxy">Proxy SOCKS5</string>
+    <string name="mode_tun_vpn">TUN / VPN</string>
+
+    <string name="nav_home">Profili</string>
+    <string name="nav_log">Registro</string>
+    <string name="nav_dashboard">Pannello</string>
+
+    <string name="profile_new">Nuovo profilo</string>
+    <string name="profile_edit">Modifica profilo</string>
+    <string name="profile_name">Nome profilo</string>
+    <string name="profile_delete_confirm">Eliminare questo profilo?</string>
+    <string name="profile_export">Esporta profilo</string>
+    <string name="profile_import">Importa profilo</string>
+    <string name="profile_export_warning">Questo file contiene la tua chiave di cifratura. Conservalo in modo sicuro.</string>
+
+    <string name="section_identity">Identità tunnel</string>
+    <string name="section_proxy">Proxy / Ascolto</string>
+    <string name="section_dns">DNS locale</string>
+    <string name="section_balancing">Bilanciamento e duplicazione</string>
+    <string name="section_health">Stato resolver</string>
+    <string name="section_encoding">Codifica e compressione</string>
+    <string name="section_mtu">MTU</string>
+    <string name="section_workers">Worker e timeout</string>
+    <string name="section_arq">ARQ</string>
+    <string name="section_advanced">Avanzate</string>
+
+    <string name="resolver_editor_title">Elenco resolver</string>
+    <string name="resolver_editor_hint">Un resolver per riga.\nFormati: IP, IP:porta, CIDR, CIDR:porta, [IPv6], [IPv6]:porta</string>
+
+    <string name="log_viewer_title">Registro</string>
+    <string name="log_filter_all">TUTTI</string>
+    <string name="log_filter_debug">DEBUG</string>
+    <string name="log_filter_info">INFO</string>
+    <string name="log_filter_warn">AVVISI</string>
+    <string name="log_filter_error">ERRORI</string>
+    <string name="log_export">Esporta registro</string>
+    <string name="log_clear">Cancella</string>
+
+    <string name="dashboard_title">Pannello</string>
+    <string name="dashboard_streams">Flussi attivi</string>
+    <string name="dashboard_resolvers">Resolver</string>
+    <string name="dashboard_session_id">ID sessione</string>
+    <string name="dashboard_listen_addr">Indirizzo di ascolto</string>
+
+    <string name="meta_profile_title">Meta profilo</string>
+    <string name="meta_profile_new">Nuovo meta profilo</string>
+    <string name="meta_strategy_rr_default">Round-Robin (Predefinito)</string>
+    <string name="meta_strategy_random">Casuale</string>
+    <string name="meta_strategy_rr">Round-Robin</string>
+    <string name="meta_strategy_least_loss">Minore perdita</string>
+    <string name="meta_strategy_lowest_latency">Latenza minima</string>
+
+    <string name="notif_channel_tunnel">Tunnel VPN</string>
+    <string name="notif_connected">MasterDnsVPN-GG è attivo</string>
+    <string name="notif_connecting">Connessione…</string>
+    <string name="notif_action_disconnect">Disconnetti</string>
+
+    <string name="btn_connect">Connetti</string>
+    <string name="btn_disconnect">Disconnetti</string>
+    <string name="btn_save">Salva</string>
+    <string name="btn_cancel">Annulla</string>
+    <string name="btn_delete">Elimina</string>
+    <string name="btn_ok">OK</string>
+
+    <string name="err_vpn_permission">È necessario il permesso VPN per usare la modalità TUN.</string>
+    <string name="err_already_running">Un altro tunnel è già in esecuzione.</string>
+    <string name="err_start_failed">Impossibile avviare il tunnel.</string>
+
+    <string name="nav_add">Aggiungi</string>
+    <string name="nav_logs">Registri</string>
+    <string name="nav_settings">Impostazioni</string>
+
+    <string name="settings_title">Impostazioni</string>
+    <string name="settings_per_app_vpn">VPN per app</string>
+    <string name="settings_per_app_vpn_sub">Scegli quali app usare attraverso il tunnel VPN</string>
+    <string name="settings_language">Lingua</string>
+    <string name="settings_language_sub">Lingua dell’app — l’inglese è la lingua predefinita</string>
+    <string name="settings_disable_ipv6">Disattiva IPv6</string>
+    <string name="settings_disable_ipv6_sub">Blocca risposte e connessioni IPv6 (AAAA) — consigliato per server senza IPv6</string>
+
+    <string name="resolver_card_title">Resolver</string>
+    <string name="resolver_add">Aggiungi</string>
+    <string name="resolver_add_title">Nuovo elenco resolver</string>
+    <string name="resolver_edit_title">Modifica elenco resolver</string>
+    <string name="resolver_refresh_best">Aggiorna miglior corrispondenza</string>
+    <string name="resolver_best_score">Punteggio %1$.2f · RTT %2$.1f ms</string>
+    <string name="resolver_best_empty">La miglior corrispondenza viene compilata automaticamente mentre un profilo è in esecuzione — vengono salvati i resolver con prestazioni migliori.</string>
+    <string name="resolver_count">%1$d resolver</string>
+    <string name="resolver_count_zero">vuoto</string>
+    <string name="resolver_export">Esporta</string>
+    <string name="resolver_edit">Modifica</string>
+    <string name="resolver_delete">Elimina</string>
+    <string name="resolver_delete_title">Eliminare l’elenco?</string>
+    <string name="resolver_delete_msg">L’elenco “%1$s” verrà rimosso.</string>
+    <string name="resolver_cancel">Annulla</string>
+    <string name="resolver_name_label">Nome elenco</string>
+    <string name="resolver_text_label">Resolver (uno per riga)</string>
+    <string name="resolver_import_files">Importa da file…</string>
+    <string name="resolver_imported_count">%1$d file importati ✓</string>
+    <string name="resolver_save">Salva</string>
+    <string name="settings_updates">Controlla aggiornamenti</string>
+    <string name="settings_updates_sub">Scarica e installa l’ultima versione da GitHub</string>
+
+    <string name="home_ok">OK</string>
+    <string name="home_profiles_active">%1$d profilo/i attivo/i</string>
+    <string name="home_processing">Elaborazione…</string>
+    <string name="home_ready">Pronto</string>
+    <string name="home_init">Inizializzazione…</string>
+    <string name="home_active">Attivo</string>
+    <string name="home_locked">Bloccato</string>
+    <string name="home_edit">Modifica</string>
+    <string name="home_no_resolver_title">Nessun resolver selezionato</string>
+
+    <string name="warn_title">Avviso compatibilità hardware</string>
+    <string name="warn_label_rx_tx_workers">Worker RX/TX</string>
+    <string name="warn_label_tunnel_workers">Worker processo tunnel</string>
+    <string name="warn_label_tx_buffer">Buffer canale TX</string>
+    <string name="warn_label_rx_buffer">Buffer canale RX</string>
+    <string name="warn_label_arq_window">Dimensione finestra ARQ</string>
+    <string name="warn_label_dns_cache">Record cache DNS locali massimi</string>
+    <string name="warn_label_udp_pool">Dimensione pool connessioni UDP</string>
+    <string name="warn_label_ping_interval">Intervallo ping aggressivo</string>
+    <string name="warn_label_upload_zlib">Compressione upload (ZLIB)</string>
+    <string name="warn_label_download_zlib">Compressione download (ZLIB)</string>
+    <string name="warn_label_log_level">Livello registro</string>
+    <string name="warn_reason_workers">Il valore attuale (%1$s) porterà l’uso della CPU ben oltre il 70%% su un dispositivo con %2$s core, causando limitazione termica e consumo della batteria. Il valore massimo sicuro per questo dispositivo è %3$s.</string>
+    <string name="warn_reason_buffer_ram">Un buffer grande spreca memoria sui dispositivi con RAM limitata (%1$sMB).</string>
+    <string name="warn_reason_arq_ram">I pacchetti in corso sono conservati nella RAM. Riducendo questo valore diminuisce la pressione sulla RAM del dispositivo (%1$sMB).</string>
+    <string name="warn_reason_dns_cache_ram">Ogni record DNS è salvato nella RAM. %1$s record sono sufficienti per questo dispositivo (%2$sMB di RAM).</string>
+    <string name="warn_reason_udp_pool">Ogni connessione occupa un socket di sistema. Ridurre questo valore diminuisce la pressione su descrittori file e RAM.</string>
+    <string name="warn_reason_ping_interval">Un intervallo di %1$ss significa più di %2$s ping al secondo, stressando una CPU debole.</string>
+    <string name="warn_reason_zlib">ZLIB consuma molta CPU per pacchetto e non è consigliato sui dispositivi con meno di 4 core.</string>
+    <string name="warn_reason_log_level">Il livello %1$s genera e scrive grandi stringhe per pacchetto, consumando molta CPU e I/O.</string>
+    <string name="home_no_resolver_msg">Scegli un elenco resolver prima dell’avvio. Apri la scheda Resolver e aggiungi oppure seleziona un elenco — i profili usano gli elenchi selezionati.</string>
+    <string name="perapp_sel_count">%1$d selezionate</string>
+    <string name="perapp_saved">Salvato ✓</string>
+    <string name="perapp_save">Salva</string>
+    <string name="perapp_all_apps">Tutte le app (senza filtro)</string>
+    <string name="perapp_include">Solo le app selezionate usano la VPN</string>
+    <string name="perapp_exclude">Tutte le app TRANNE quelle selezionate</string>
+    <string name="perapp_selected_section">App selezionate</string>
+    <string name="monitor_title">Monitor di sistema</string>
+    <string name="monitor_none">Nessun profilo attivo</string>
+    <string name="meta_name_label">Nome meta profilo</string>
+    <string name="meta_tunnel_mode">Modalità tunnel</string>
+    <string name="meta_socks_port">Porta in uscita SOCKS (0 = assegnazione automatica)</string>
+    <string name="meta_socks_port_hint">es. 1080</string>
+    <string name="meta_socks_port_support">Lascia 0 per consentire al sistema operativo di assegnare automaticamente una porta</string>
+    <string name="meta_bind_label">Indirizzo bind SOCKS</string>
+    <string name="meta_bind_hint">es. 127.0.0.1 o 0.0.0.0</string>
+    <string name="meta_bind_support">Indirizzo IP su cui deve mettersi in ascolto SOCKS5</string>
+    <string name="meta_balancing">Strategia di bilanciamento</string>
+    <string name="meta_subprofiles">Sottoprofili</string>
+    <string name="meta_none_yet">Non esistono ancora profili. Crea prima i profili.</string>
+    <string name="meta_new_title">Nuovo meta profilo</string>
+    <string name="meta_edit_title">Modifica meta profilo</string>
+    <string name="meta_name_required">Inserisci un nome</string>
+    <string name="update_checking">Controllo dell’ultima versione su GitHub…</string>
+    <string name="update_uptodate">Hai già l’ultima versione!</string>
+    <string name="update_latest">La versione %1$s è la più recente.</string>
+    <string name="update_recheck">Ricontrolla</string>
+    <string name="update_downloading">Download…</string>
+    <string name="update_complete">Download completato!</string>
+    <string name="update_install">Installa aggiornamento</string>
+    <string name="update_error">Errore</string>
+    <string name="update_try_again">Riprova</string>
+    <string name="update_download">Scarica</string>
+    <string name="home_hotspot_sharing">Condivisione hotspot</string>
+    <string name="home_hotspot_error">Errore: %1$s</string>
+    <string name="home_starting_hotspot">Avvio proxy hotspot…</string>
+    <string name="home_stop">Ferma</string>
+    <string name="home_close">Chiudi</string>
+    <string name="home_dismiss">Ignora</string>
+    <string name="home_skip">Salta</string>
+    <string name="home_apply">Applica</string>
+    <string name="home_scanning">Scansione…</string>
+    <string name="home_delete_profile">Eliminare il profilo?</string>
+    <string name="home_delete_profile_msg">“%1$s” verrà rimosso definitivamente.</string>
+    <string name="home_delete">Elimina</string>
+    <string name="home_cancel">Annulla</string>
+    <string name="home_delete_meta">Eliminare il meta profilo?</string>
+    <string name="home_status">Stato</string>
+    <string name="home_resolvers">Resolver</string>
+    <string name="home_listen">Ascolto</string>
+    <string name="home_start">Avvia</string>
+
+    <string name="dashboard_not_running">Non in esecuzione</string>
+    <string name="perapp_mode">Modalità</string>
+    <string name="perapp_search">Cerca app…</string>
+    <string name="perapp_system">Sistema</string>
+    <string name="perapp_all">Tutte</string>
+    <string name="perapp_none">Nessuna</string>
+    <string name="update_check">Controlla aggiornamenti</string>
+    <string name="update_installed_version">Versione installata</string>
+    <string name="update_title">Aggiornamento</string>
+</resources>

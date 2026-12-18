@@ -77,10 +77,8 @@ class DnsTunnelVpnService : VpnService() {
                 // Reading the per-profile path returned empty and the engine
                 // silently fell back to the profile's own (Cloudflare default)
                 // resolvers.
-                try {
-                    com.masterdnsvpn.gomobile.mobile.Mobile.readBestMatchGlobalText(filesDir.absolutePath)
-                        .takeIf { it.isNotBlank() }
-                } catch (_: Exception) { null }
+                com.masterdnsvpn.profile.BestMatchFile.read(filesDir)
+                    .takeIf { it.isNotBlank() }
             } else {
                 profileListSource.getResolverList(id)?.resolversText?.takeIf { it.isNotBlank() }
             }
@@ -235,6 +233,7 @@ class DnsTunnelVpnService : VpnService() {
                     try {
                         val dir = "${filesDir.absolutePath}/profiles/${p.id}"
                         java.io.File(dir).mkdirs()
+                        bridge.prepareForNativeCalls()
                         val cfg = ProfileConfigMapper.toMobileConfig(p)
                         if (p.identityLocked) bridge.setLockedDomains(p.id, p.domains.split(","))
                         bridge.startInstance(p.id, dir, cfg, effectiveResolvers(p))
@@ -360,6 +359,7 @@ class DnsTunnelVpnService : VpnService() {
                     java.io.File(profileDir).mkdirs()
                     logManager.appendSystem(LogLevel.INFO, "VPN service starting: ${profile.name}")
 
+                    bridge.prepareForNativeCalls()
                     val cfg = ProfileConfigMapper.toMobileConfig(profile)
                     if (profile.identityLocked) bridge.setLockedDomains(profile.id, profile.domains.split(","))
                     bridge.startInstance(

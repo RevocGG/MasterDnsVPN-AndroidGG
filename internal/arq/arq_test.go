@@ -981,8 +981,8 @@ func TestARQ_ClearAllQueuesDropsRememberedDataNacks(t *testing.T) {
 	a.clearAllQueues(true)
 	a.mu.Unlock()
 
-	a.dataNackMu.Lock()
-	defer a.dataNackMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if len(a.lastDataNackSent) != 0 {
 		t.Fatalf("expected remembered data NACK state to be cleared, got %#v", a.lastDataNackSent)
 	}

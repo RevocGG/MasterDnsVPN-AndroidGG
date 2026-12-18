@@ -15,18 +15,6 @@ import com.masterdnsvpn.profile.ProfileEntity
 object ProfileConfigMapper {
 
     fun toMobileConfig(p: ProfileEntity): MobileConfig {
-        // A2 fix (existing profiles): profiles created before the new defaults
-        // keep the old pathological ARQ lifetimes (2400 s TTL / 1200 retries /
-        // 1800 s inactivity) in their Room rows. Clamp them at the mapper layer —
-        // no core-Go changes, no migration needed. Users can still set higher
-        // values explicitly in the editor; the clamp only bounds the legacy
-        // extreme values that cause hours of orphan-stream retransmission.
-        val arqInactivity = if (p.arqInactivityTimeoutSeconds > 600.0) 300.0 else p.arqInactivityTimeoutSeconds
-        val arqDataTtl = if (p.arqDataPacketTtlSeconds > 300.0) 180.0 else p.arqDataPacketTtlSeconds
-        val arqMaxRetries = if (p.arqMaxDataRetries > 200) 80 else p.arqMaxDataRetries
-        val arqDrain = if (p.arqTerminalDrainTimeoutSec > 60.0) 30.0 else p.arqTerminalDrainTimeoutSec
-        val arqAckWait = if (p.arqTerminalAckWaitTimeoutSec > 60.0) 30.0 else p.arqTerminalAckWaitTimeoutSec
-
         val c = MobileConfig()
         // Section 1: Identity
         c.domains = p.domains
@@ -60,6 +48,8 @@ object ProfileConfigMapper {
 
         // Section 5: Resolver Health
         c.recheckInactiveEnabled = p.recheckInactiveServersEnabled
+        c.autoSaveRankedResolvers = p.autoSaveRankedResolvers
+        c.fdControlUnixSocket = p.fdControlUnixSocket
         c.recheckInactiveIntervalSec = p.recheckInactiveIntervalSeconds
         c.recheckServerIntervalSec = p.recheckServerIntervalSeconds
         c.recheckBatchSize = p.recheckBatchSize.toLong()
@@ -83,6 +73,16 @@ object ProfileConfigMapper {
         c.setMTUTestRetries(p.mtuTestRetries.toLong())
         c.setMTUTestTimeout(p.mtuTestTimeout)
         c.setMTUTestParallel(p.mtuTestParallelism.toLong())
+        c.microBurstTestEnabled = p.microBurstTestEnabled
+        c.microBurstPacketCount = p.microBurstPacketCount.toLong()
+        c.microBurstParallelism = p.microBurstParallelism.toLong()
+        c.maxActiveResolvers = p.maxActiveResolvers.toLong()
+        c.minBurstThroughputKBps = p.minBurstThroughputKBps
+        c.maxBurstLossRatio = p.maxBurstLossRatio
+        c.recheckBurstTestEnabled = p.recheckBurstTestEnabled
+        c.recheckBurstPacketCount = p.recheckBurstPacketCount.toLong()
+        c.interactiveStatsEnabled = p.interactiveStatsEnabled
+        c.runtimeStatsIntervalSeconds = p.runtimeStatsIntervalSeconds
 
         // Section 8: Workers & Timeouts
         c.rxTxWorkers = p.rxTxWorkers.toLong()
@@ -144,15 +144,15 @@ object ProfileConfigMapper {
         c.setARQControlInitialRTOSec(p.arqControlInitialRtoSeconds)
         c.setARQControlMaxRTOSec(p.arqControlMaxRtoSeconds)
         c.setARQMaxControlRetries(p.arqMaxControlRetries.toLong())
-        c.setARQInactivityTimeoutSec(arqInactivity)
-        c.setARQDataPacketTTLSec(arqDataTtl)
+        c.setARQInactivityTimeoutSec(p.arqInactivityTimeoutSeconds)
+        c.setARQDataPacketTTLSec(p.arqDataPacketTtlSeconds)
         c.setARQControlPacketTTLSec(p.arqControlPacketTtlSeconds)
-        c.setARQMaxDataRetries(arqMaxRetries.toLong())
+        c.setARQMaxDataRetries(p.arqMaxDataRetries.toLong())
         c.setARQDataNackMaxGap(p.arqDataNackMaxGap.toLong())
         c.setARQDataNackInitialDelaySec(p.arqDataNackInitialDelaySeconds)
         c.setARQDataNackRepeatSec(p.arqDataNackRepeatSeconds)
-        c.setARQTerminalDrainTimeoutSec(arqDrain)
-        c.setARQTerminalAckWaitTimeoutSec(arqAckWait)
+        c.setARQTerminalDrainTimeoutSec(p.arqTerminalDrainTimeoutSec)
+        c.setARQTerminalAckWaitTimeoutSec(p.arqTerminalAckWaitTimeoutSec)
 
         return c
     }

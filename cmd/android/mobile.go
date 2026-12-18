@@ -53,6 +53,8 @@ type MobileConfig struct {
 	StreamFailoverResendThreshold int
 	StreamFailoverCooldownSec     float64
 	RecheckInactiveEnabled        bool
+	AutoSaveRankedResolvers       bool
+	FDControlUnixSocket           string
 	RecheckInactiveIntervalSec    float64
 	RecheckServerIntervalSec      float64
 	RecheckBatchSize              int
@@ -66,14 +68,24 @@ type MobileConfig struct {
 	DownloadCompressionType int
 	CompressionMinSize      int
 	// MTU
-	MinUploadMTU            int
-	MinDownloadMTU          int
-	MaxUploadMTU            int
-	MaxDownloadMTU          int
-	AutoRemoveLowMtuServers bool
-	MTUTestRetries          int
-	MTUTestTimeout          float64
-	MTUTestParallel         int
+	MinUploadMTU                int
+	MinDownloadMTU              int
+	MaxUploadMTU                int
+	MaxDownloadMTU              int
+	AutoRemoveLowMtuServers     bool
+	MTUTestRetries              int
+	MTUTestTimeout              float64
+	MTUTestParallel             int
+	MicroBurstTestEnabled       bool
+	MicroBurstPacketCount       int
+	MicroBurstParallelism       int
+	MaxActiveResolvers          int
+	MinBurstThroughputKBps      float64
+	MaxBurstLossRatio           float64
+	RecheckBurstTestEnabled     bool
+	RecheckBurstPacketCount     int
+	InteractiveStatsEnabled     bool
+	RuntimeStatsIntervalSeconds float64
 	// Workers & Timeouts
 	RxTxWorkers                   int
 	TunnelProcessWorkers          int
@@ -141,8 +153,13 @@ type Stats struct {
 	ResolverCount      int
 	ValidResolverCount int
 	// CheckedResolverCount: probes FINISHED (valid + rejected) — scan progress.
-	CheckedResolverCount int
-	ListenAddr           string
+	CheckedResolverCount      int
+	StandbyResolverCount      int
+	CheckingResolverCount     int
+	UntestedResolverCount     int
+	RejectedResolverCount     int
+	ResolverFirstPassComplete bool
+	ListenAddr                string
 }
 
 // NewDefaultConfig returns a MobileConfig pre-filled with safe defaults.
@@ -162,6 +179,16 @@ func SetLogCallback(cb MobileLogCallback) {
 	mobile.SetLogCallback(func(e mobile.LogEntry) {
 		cb.OnLog(e.Level, e.Timestamp, e.Message)
 	})
+}
+
+// SetLanguage switches user-visible Go log localization without restarting the tunnel.
+func SetLanguage(languageTag string) {
+	mobile.SetLanguageTag(languageTag)
+}
+
+// GetLanguage reports the normalized active Go log language tag.
+func GetLanguage() string {
+	return mobile.CurrentLanguageTag()
 }
 
 // SetProtectCallback registers the VPN socket protect hook.
@@ -200,19 +227,24 @@ func IsRunning(key string) bool {
 func GetStats(key string) *Stats {
 	s := mobile.GetInstanceStats(key)
 	return &Stats{
-		IsRunning:            s.IsRunning,
-		SessionReady:         s.SessionReady,
-		ResolverCount:        s.ResolverCount,
-		ValidResolverCount:   s.ValidResolverCount,
-		CheckedResolverCount: s.CheckedResolverCount,
-		ListenAddr:           s.ListenAddr,
+		IsRunning:                 s.IsRunning,
+		SessionReady:              s.SessionReady,
+		ResolverCount:             s.ResolverCount,
+		ValidResolverCount:        s.ValidResolverCount,
+		CheckedResolverCount:      s.CheckedResolverCount,
+		StandbyResolverCount:      s.StandbyResolverCount,
+		CheckingResolverCount:     s.CheckingResolverCount,
+		UntestedResolverCount:     s.UntestedResolverCount,
+		RejectedResolverCount:     s.RejectedResolverCount,
+		ResolverFirstPassComplete: s.ResolverFirstPassComplete,
+		ListenAddr:                s.ListenAddr,
 	}
 }
 
 // GetResolverQualityCSV returns the live per-resolver quality snapshot for a
-// running instance as CSV lines "resolver,port,valid,sent,acked,lost,avgRTTms"
-// (empty string when the instance is not running). CSV keeps the gomobile
-// binding trivially supported (no slices across the JNI boundary).
+// running instance as CSV lines "resolver,port,valid,sent,acked,lost,avgRTTms,
+// score,throughputKBps,throughputMeasured". Score is the raw engine composite,
+// not a percentage. CSV keeps the gomobile binding trivially supported.
 func GetResolverQualityCSV(key string) string {
 	raw := mobile.GetResolverQualitySnapshot(key)
 	if len(raw) == 0 {
@@ -223,9 +255,15 @@ func GetResolverQualityCSV(key string) string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "%s,%d,%t,%d,%d,%d,%.1f", q.Resolver, q.Port, q.IsValid, q.Sent, q.Acked, q.Lost, q.AvgRTTms)
+		fmt.Fprintf(&b, "%s,%d,%t,%d,%d,%d,%.1f,%.2f,%.1f,%t", q.Resolver, q.Port, q.IsValid, q.Sent, q.Acked, q.Lost, q.AvgRTTms, q.Score, q.ThroughputKBps, q.ThroughputMeasured)
 	}
 	return b.String()
+}
+
+// GetResolverPoolStatsCSV returns the current pool lifecycle and aggregate
+// evaluation snapshot as a stable CSV row, or an empty string when stopped.
+func GetResolverPoolStatsCSV(key string) string {
+	return mobile.GetResolverPoolStatsCSV(key)
 }
 
 // UpdateBestMatchList refreshes (throttled to 30s) the Best Match resolver
@@ -420,6 +458,8 @@ func toInternalConfig(c *MobileConfig) mobile.MobileClientConfig {
 		StreamResolverFailoverResendThreshold: c.StreamFailoverResendThreshold,
 		StreamResolverFailoverCooldownSec:     c.StreamFailoverCooldownSec,
 		RecheckInactiveServersEnabled:         c.RecheckInactiveEnabled,
+		AutoSaveRankedResolvers:               c.AutoSaveRankedResolvers,
+		FDControlUnixSocket:                   c.FDControlUnixSocket,
 		RecheckInactiveIntervalSeconds:        c.RecheckInactiveIntervalSec,
 		RecheckServerIntervalSeconds:          c.RecheckServerIntervalSec,
 		RecheckBatchSize:                      c.RecheckBatchSize,
@@ -439,6 +479,16 @@ func toInternalConfig(c *MobileConfig) mobile.MobileClientConfig {
 		MTUTestRetries:                        c.MTUTestRetries,
 		MTUTestTimeout:                        c.MTUTestTimeout,
 		MTUTestParallelism:                    c.MTUTestParallel,
+		MicroBurstTestEnabled:                 c.MicroBurstTestEnabled,
+		MicroBurstPacketCount:                 c.MicroBurstPacketCount,
+		MicroBurstParallelism:                 c.MicroBurstParallelism,
+		MaxActiveResolvers:                    c.MaxActiveResolvers,
+		MinBurstThroughputKBps:                c.MinBurstThroughputKBps,
+		MaxBurstLossRatio:                     c.MaxBurstLossRatio,
+		RecheckBurstTestEnabled:               c.RecheckBurstTestEnabled,
+		RecheckBurstPacketCount:               c.RecheckBurstPacketCount,
+		InteractiveStatsEnabled:               c.InteractiveStatsEnabled,
+		RuntimeStatsIntervalSeconds:           c.RuntimeStatsIntervalSeconds,
 		RxTxWorkers:                           c.RxTxWorkers,
 		TunnelProcessWorkers:                  c.TunnelProcessWorkers,
 		TunnelPacketTimeoutSec:                c.TunnelPacketTimeoutSec,
@@ -517,6 +567,8 @@ func copyDefaultsToMobileConfig(d mobile.MobileClientConfig, c *MobileConfig) {
 	c.StreamFailoverResendThreshold = d.StreamResolverFailoverResendThreshold
 	c.StreamFailoverCooldownSec = d.StreamResolverFailoverCooldownSec
 	c.RecheckInactiveEnabled = d.RecheckInactiveServersEnabled
+	c.AutoSaveRankedResolvers = d.AutoSaveRankedResolvers
+	c.FDControlUnixSocket = d.FDControlUnixSocket
 	c.RecheckInactiveIntervalSec = d.RecheckInactiveIntervalSeconds
 	c.RecheckServerIntervalSec = d.RecheckServerIntervalSeconds
 	c.RecheckBatchSize = d.RecheckBatchSize
@@ -536,6 +588,16 @@ func copyDefaultsToMobileConfig(d mobile.MobileClientConfig, c *MobileConfig) {
 	c.MTUTestRetries = d.MTUTestRetries
 	c.MTUTestTimeout = d.MTUTestTimeout
 	c.MTUTestParallel = d.MTUTestParallelism
+	c.MicroBurstTestEnabled = d.MicroBurstTestEnabled
+	c.MicroBurstPacketCount = d.MicroBurstPacketCount
+	c.MicroBurstParallelism = d.MicroBurstParallelism
+	c.MaxActiveResolvers = d.MaxActiveResolvers
+	c.MinBurstThroughputKBps = d.MinBurstThroughputKBps
+	c.MaxBurstLossRatio = d.MaxBurstLossRatio
+	c.RecheckBurstTestEnabled = d.RecheckBurstTestEnabled
+	c.RecheckBurstPacketCount = d.RecheckBurstPacketCount
+	c.InteractiveStatsEnabled = d.InteractiveStatsEnabled
+	c.RuntimeStatsIntervalSeconds = d.RuntimeStatsIntervalSeconds
 	c.RxTxWorkers = d.RxTxWorkers
 	c.TunnelProcessWorkers = d.TunnelProcessWorkers
 	c.TunnelPacketTimeoutSec = d.TunnelPacketTimeoutSec

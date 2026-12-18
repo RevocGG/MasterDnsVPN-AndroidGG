@@ -85,6 +85,8 @@ object TomlConfigMapper {
             streamResolverFailoverResendThreshold = int("STREAM_RESOLVER_FAILOVER_RESEND_THRESHOLD") ?: base.streamResolverFailoverResendThreshold,
             streamResolverFailoverCooldownSec = dbl("STREAM_RESOLVER_FAILOVER_COOLDOWN") ?: base.streamResolverFailoverCooldownSec,
             recheckInactiveServersEnabled = bool("RECHECK_INACTIVE_SERVERS_ENABLED") ?: base.recheckInactiveServersEnabled,
+            autoSaveRankedResolvers = bool("AUTO_SAVE_RANKED_RESOLVERS") ?: base.autoSaveRankedResolvers,
+            fdControlUnixSocket = str("FD_CONTROL_UNIX_SOCKET") ?: base.fdControlUnixSocket,
             recheckInactiveIntervalSeconds = dbl("RECHECK_INACTIVE_INTERVAL_SECONDS") ?: base.recheckInactiveIntervalSeconds,
             recheckServerIntervalSeconds = dbl("RECHECK_SERVER_INTERVAL_SECONDS") ?: base.recheckServerIntervalSeconds,
             recheckBatchSize = int("RECHECK_BATCH_SIZE") ?: base.recheckBatchSize,
@@ -106,6 +108,16 @@ object TomlConfigMapper {
             mtuTestRetries = int("MTU_TEST_RETRIES") ?: base.mtuTestRetries,
             mtuTestTimeout = dbl("MTU_TEST_TIMEOUT") ?: base.mtuTestTimeout,
             mtuTestParallelism = int("MTU_TEST_PARALLELISM") ?: base.mtuTestParallelism,
+            microBurstTestEnabled = bool("MICRO_BURST_TEST_ENABLED") ?: base.microBurstTestEnabled,
+            microBurstPacketCount = int("MICRO_BURST_PACKET_COUNT") ?: base.microBurstPacketCount,
+            microBurstParallelism = int("MICRO_BURST_PARALLELISM") ?: base.microBurstParallelism,
+            maxActiveResolvers = int("MAX_ACTIVE_RESOLVERS") ?: base.maxActiveResolvers,
+            minBurstThroughputKBps = dbl("MIN_BURST_THROUGHPUT_KBPS") ?: base.minBurstThroughputKBps,
+            maxBurstLossRatio = dbl("MAX_BURST_LOSS_RATIO") ?: base.maxBurstLossRatio,
+            recheckBurstTestEnabled = bool("RECHECK_BURST_TEST_ENABLED") ?: base.recheckBurstTestEnabled,
+            recheckBurstPacketCount = int("RECHECK_BURST_PACKET_COUNT") ?: base.recheckBurstPacketCount,
+            interactiveStatsEnabled = bool("INTERACTIVE_STATS_ENABLED") ?: base.interactiveStatsEnabled,
+            runtimeStatsIntervalSeconds = dbl("RUNTIME_STATS_INTERVAL_SECONDS") ?: base.runtimeStatsIntervalSeconds,
             saveMtuServersToFile = bool("SAVE_MTU_SERVERS_TO_FILE") ?: base.saveMtuServersToFile,
             mtuServersFileName = str("MTU_SERVERS_FILE_NAME") ?: base.mtuServersFileName,
             mtuServersFileFormat = str("MTU_SERVERS_FILE_FORMAT") ?: base.mtuServersFileFormat,
@@ -273,6 +285,8 @@ object TomlConfigMapper {
             appendLine("STREAM_RESOLVER_FAILOVER_COOLDOWN = ${d(p.streamResolverFailoverCooldownSec)}")
             appendLine()
             appendLine("RECHECK_INACTIVE_SERVERS_ENABLED = ${b(p.recheckInactiveServersEnabled)}")
+            appendLine("AUTO_SAVE_RANKED_RESOLVERS = ${b(p.autoSaveRankedResolvers)}")
+            appendLine("FD_CONTROL_UNIX_SOCKET = ${q(p.fdControlUnixSocket)}")
             appendLine()
             appendLine("RECHECK_INACTIVE_INTERVAL_SECONDS = ${d(p.recheckInactiveIntervalSeconds)}")
             appendLine()
@@ -314,6 +328,17 @@ object TomlConfigMapper {
             appendLine("MTU_TEST_RETRIES = ${p.mtuTestRetries}")
             appendLine("MTU_TEST_TIMEOUT = ${d(p.mtuTestTimeout)}")
             appendLine("MTU_TEST_PARALLELISM = ${p.mtuTestParallelism}")
+            appendLine()
+            appendLine("MICRO_BURST_TEST_ENABLED = ${b(p.microBurstTestEnabled)}")
+            appendLine("MICRO_BURST_PACKET_COUNT = ${p.microBurstPacketCount}")
+            appendLine("MICRO_BURST_PARALLELISM = ${p.microBurstParallelism}")
+            appendLine("MAX_ACTIVE_RESOLVERS = ${p.maxActiveResolvers}")
+            appendLine("MIN_BURST_THROUGHPUT_KBPS = ${d(p.minBurstThroughputKBps)}")
+            appendLine("MAX_BURST_LOSS_RATIO = ${d(p.maxBurstLossRatio)}")
+            appendLine("RECHECK_BURST_TEST_ENABLED = ${b(p.recheckBurstTestEnabled)}")
+            appendLine("RECHECK_BURST_PACKET_COUNT = ${p.recheckBurstPacketCount}")
+            appendLine("INTERACTIVE_STATS_ENABLED = ${b(p.interactiveStatsEnabled)}")
+            appendLine("RUNTIME_STATS_INTERVAL_SECONDS = ${d(p.runtimeStatsIntervalSeconds)}")
             appendLine()
             appendLine("SAVE_MTU_SERVERS_TO_FILE = ${b(p.saveMtuServersToFile)}")
             appendLine()

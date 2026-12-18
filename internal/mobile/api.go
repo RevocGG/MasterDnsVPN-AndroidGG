@@ -174,14 +174,20 @@ func GetInstanceStats(instanceID string) MobileStats {
 			valid++
 		}
 	}
+	poolStats := h.cl.ResolverRuntimeStats()
 	return MobileStats{
-		IsRunning:            true,
-		SessionReady:         h.cl.SessionReady(),
-		ResolverCount:        len(conns),
-		ValidResolverCount:   valid,
-		ListenAddr:           h.listenAddr,
-		ProfileDir:           h.profileDir,
-		CheckedResolverCount: h.cl.Balancer().CheckedCount(),
+		IsRunning:                 true,
+		SessionReady:              h.cl.SessionReady(),
+		ResolverCount:             len(conns),
+		ValidResolverCount:        valid,
+		ListenAddr:                h.listenAddr,
+		ProfileDir:                h.profileDir,
+		CheckedResolverCount:      h.cl.Balancer().CheckedCount(),
+		StandbyResolverCount:      poolStats.Standby,
+		CheckingResolverCount:     poolStats.Checking,
+		UntestedResolverCount:     poolStats.Untested,
+		RejectedResolverCount:     poolStats.Rejected,
+		ResolverFirstPassComplete: poolStats.FirstPassComplete,
 	}
 }
 

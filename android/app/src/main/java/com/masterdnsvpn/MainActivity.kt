@@ -40,15 +40,15 @@ class MainActivity : ComponentActivity() {
         // saved language (default English) BEFORE any resource is resolved.
         // Hilt injection happens after attachBaseContext, so use a lightweight
         // direct read of the same SharedPreferences AppLanguagePrefs owns.
-        val tag = newBase.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+        val savedTag = newBase.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
             .getString("app_language", "en") ?: "en"
+        val tag = com.masterdnsvpn.settings.AppLanguagePrefs.normalizeTag(savedTag)
         val locale = java.util.Locale.forLanguageTag(tag)
         java.util.Locale.setDefault(locale)
         val config = android.content.res.Configuration(newBase.resources.configuration)
         config.setLocale(locale)
         config.setLocales(android.os.LocaleList(locale))
-        // setLocales does NOT derive layout direction — set it explicitly so
-        // Persian (fa) lays out right-to-left across every Compose screen.
+        // Explicitly derive layout direction from the selected locale.
         config.setLayoutDirection(locale)
         super.attachBaseContext(newBase.createConfigurationContext(config))
     }

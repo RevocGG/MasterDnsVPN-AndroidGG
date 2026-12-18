@@ -81,15 +81,17 @@
     <string name="settings_per_app_vpn_sub">انتخاب برنامه‌هایی که از تونل VPN استفاده می‌کنند</string>
     <string name="settings_language">زبان</string>
     <string name="settings_language_sub">زبان نمایش برنامه — پیش‌فرض انگلیسی است</string>
+    <string name="language_fa">فارسی</string>
     <string name="settings_disable_ipv6">غیرفعال‌سازی IPv6</string>
     <string name="settings_disable_ipv6_sub">مسدودسازی پاسخ‌ها و اتصال‌های IPv6 — برای سرورهای بدون IPv6 توصیه می‌شود</string>
 
-    <!-- کارت ریزالورهای صفحه اصلی -->
+    <!-- Resolver card labels -->
     <string name="resolver_card_title">ریزالورها</string>
     <string name="resolver_add">افزودن</string>
     <string name="resolver_add_title">لیست ریزالور جدید</string>
     <string name="resolver_edit_title">ویرایش لیست ریزالور</string>
     <string name="resolver_refresh_best">به‌روزرسانی Best Match</string>
+    <string name="resolver_best_score">امتیاز %1$.2f · RTT %2$.1f میلی‌ثانیه</string>
     <string name="resolver_best_empty">Best Match هنگام اجرای پروفایل به‌طور خودکار پر می‌شود — بهترین ریزالورها ذخیره می‌شوند.</string>
     <string name="resolver_count">%1$d ریزالور</string>
     <string name="resolver_count_zero">خالی</string>

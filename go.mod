@@ -8,8 +8,8 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.26
 	// Android-specific: gVisor netstack for tun2socks bridge
 	github.com/sagernet/gvisor v0.0.0-20250811-sing-box-mod.1
-	golang.org/x/crypto v0.49.0
-	golang.org/x/sys v0.42.0
+	golang.org/x/crypto v0.52.0
+	golang.org/x/sys v0.45.0
 )
 
 require (

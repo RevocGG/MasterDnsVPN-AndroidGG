@@ -47,6 +47,10 @@ try {
         -o "$OutDir\masterdnsvpn.aar" `
         masterdnsvpn-go/cmd/android
 
+    if ($LASTEXITCODE -ne 0) {
+        throw "gomobile bind failed with exit code $LASTEXITCODE"
+    }
+
     Write-Host ""
     Write-Host "==> Done! .aar written to: $OutDir\masterdnsvpn.aar" -ForegroundColor Green
 } finally {

@@ -12,7 +12,12 @@ type MobileStats struct {
 	// probe has FINISHED (valid OR rejected). During the initial scan it grows
 	// from 0 to ResolverCount, which lets the UI draw a true 0→100% scan
 	// progress bar (progress = checked/total, not valid/total).
-	CheckedResolverCount int
-	ListenAddr           string
-	ProfileDir           string
+	CheckedResolverCount      int
+	StandbyResolverCount      int
+	CheckingResolverCount     int
+	UntestedResolverCount     int
+	RejectedResolverCount     int
+	ResolverFirstPassComplete bool
+	ListenAddr                string
+	ProfileDir                string
 }

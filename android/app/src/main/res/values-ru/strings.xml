@@ -1,4 +1,5 @@
 <resources>
+    <string name="language_fa">Персидский</string>
     <string name="state_connected">Подключено</string>
     <string name="state_connecting">Подключение…</string>
     <string name="state_disconnected">Отключено</string>
@@ -90,6 +91,7 @@
     <string name="resolver_add_title">Новый список резолверов</string>
     <string name="resolver_edit_title">Изменить список резолверов</string>
     <string name="resolver_refresh_best">Обновить Best Match</string>
+    <string name="resolver_best_score">Оценка %1$.2f · RTT %2$.1f мс</string>
     <string name="resolver_best_empty">Best Match заполняется автоматически во время работы профиля — сохраняются лучшие резолверы.</string>
     <string name="resolver_count">%1$d резолверов</string>
     <string name="resolver_count_zero">пусто</string>

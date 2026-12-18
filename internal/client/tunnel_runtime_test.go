@@ -8,6 +8,7 @@
 package client
 
 import (
+	"context"
 	"encoding/binary"
 	"net"
 	"strings"
@@ -154,4 +155,30 @@ func TestExchangeUDPQueryWithConnDrainsStaleResponsesBeforeSending(t *testing.T)
 	}
 
 	<-serverDone
+}
+
+func TestExchangeUDPQueryContextStopsOnCancellation(t *testing.T) {
+	serverConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP server failed: %v", err)
+	}
+	defer serverConn.Close()
+	clientConn, err := net.DialUDP("udp", nil, serverConn.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatalf("DialUDP client failed: %v", err)
+	}
+	defer clientConn.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	timer := time.AfterFunc(20*time.Millisecond, cancel)
+	defer timer.Stop()
+	started := time.Now()
+	_, err = (&Client{}).exchangeUDPQueryContext(ctx, clientConn, []byte{0x12, 0x34, 0x99}, 10*time.Second)
+	if err != context.Canceled {
+		t.Fatalf("exchange error=%v, want context cancellation", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("cancellation took %s, expected prompt termination", elapsed)
+	}
 }

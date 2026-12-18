@@ -61,6 +61,36 @@ func TestBalancerLowestLatencyUsesRuntimeStats(t *testing.T) {
 	}
 }
 
+func TestBalancerCommonScoreUsesCanonicalEvaluation(t *testing.T) {
+	b := NewBalancer(BalancingCommonScore, nil)
+	b.SetConnections([]*Connection{
+		{Key: "slow", Resolver: "192.0.2.1", ResolverPort: 53},
+		{Key: "fast", Resolver: "192.0.2.2", ResolverPort: 53},
+	})
+	for _, key := range []string{"slow", "fast"} {
+		if !b.SetConnectionValidity(key, true) {
+			t.Fatalf("failed to activate %s", key)
+		}
+	}
+	_ = b.SetConnectionMTU("slow", 100, 140, 300)
+	_ = b.SetConnectionMTU("fast", 100, 140, 1000)
+	for i := 0; i < 6; i++ {
+		b.ReportSend("slow")
+		b.ReportSuccess("slow", 100*time.Millisecond)
+		b.ReportSend("fast")
+		b.ReportSuccess("fast", 10*time.Millisecond)
+	}
+
+	best, ok := b.GetBestConnection()
+	if !ok || best.Key != "fast" {
+		t.Fatalf("Common Score selected %q (ok=%t), want fast", best.Key, ok)
+	}
+	evaluations := b.GetResolverEvaluations()
+	if len(evaluations) != 2 || evaluations[1].Snapshot.CompositeScore <= evaluations[0].Snapshot.CompositeScore {
+		t.Fatalf("evaluation snapshot does not match expected ranking: %+v", evaluations)
+	}
+}
+
 func TestBalancerStatsHalfLifeAlsoAppliesOnSend(t *testing.T) {
 	b := NewBalancer(BalancingLeastLoss, nil)
 	connections := []*Connection{
@@ -183,4 +213,18 @@ func TestBalancerSetConnectionMTUUpdatesBalancerOnly(t *testing.T) {
 	if got.UploadMTUBytes != 90 || got.UploadMTUChars != 135 || got.DownloadMTUBytes != 180 {
 		t.Fatalf("expected snapshot MTUs to update, got up=%d chars=%d down=%d", got.UploadMTUBytes, got.UploadMTUChars, got.DownloadMTUBytes)
 	}
+}
+
+func TestLossThenLatencyKeepsUnmeasuredResolversInExplorationPool(t *testing.T) {
+	b:=NewBalancer(BalancingLossThenLatency,nil)
+	b.SetConnections([]*Connection{{Key:"measured"},{Key:"probation"},{Key:"new"}})
+	for _,key:=range []string{"measured","probation","new"}{b.SetConnectionValidity(key,true)}
+	b.ReportSend("measured")
+	b.ReportSuccess("measured",10*time.Millisecond)
+	b.mu.RLock()
+	eligible:=b.lossThenLatencyCandidatesLocked("")
+	b.mu.RUnlock()
+	seen:=map[string]bool{}
+	for _,conn:=range eligible{seen[conn.Key]=true}
+	if !seen["probation"]||!seen["new"]{t.Fatalf("unmeasured paths starved from exploration set: %#v",eligible)}
 }

@@ -1,4 +1,5 @@
 <resources>
+    <string name="language_fa">波斯语</string>
     <string name="state_connected">已连接</string>
     <string name="state_connecting">连接中…</string>
     <string name="state_disconnected">未连接</string>
@@ -90,6 +91,7 @@
     <string name="resolver_add_title">新建解析器列表</string>
     <string name="resolver_edit_title">编辑解析器列表</string>
     <string name="resolver_refresh_best">刷新最佳匹配</string>
+    <string name="resolver_best_score">评分 %1$.2f · RTT %2$.1f 毫秒</string>
     <string name="resolver_best_empty">Best Match 会在配置运行期间自动填充 — 表现最佳的解析器会被保存。</string>
     <string name="resolver_count">%1$d 个解析器</string>
     <string name="resolver_count_zero">空</string>

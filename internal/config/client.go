@@ -1,4 +1,4 @@
-﻿// ==============================================================================
+// ==============================================================================
 // MasterDnsVPN
 // Author: MasterkinG32
 // Github: https://github.com/masterking32
@@ -50,8 +50,15 @@ type ClientConfig struct {
 	StreamResolverFailoverResendThreshold int               `toml:"STREAM_RESOLVER_FAILOVER_RESEND_THRESHOLD"`
 	StreamResolverFailoverCooldownSec     float64           `toml:"STREAM_RESOLVER_FAILOVER_COOLDOWN"`
 	RecheckInactiveServersEnabled         bool              `toml:"RECHECK_INACTIVE_SERVERS_ENABLED"`
+	RecheckInactiveIntervalSeconds        float64           `toml:"RECHECK_INACTIVE_INTERVAL_SECONDS"`
+	RecheckServerIntervalSeconds          float64           `toml:"RECHECK_SERVER_INTERVAL_SECONDS"`
+	RecheckBatchSize                      int               `toml:"RECHECK_BATCH_SIZE"`
+	AutoSaveRankedResolvers               bool              `toml:"AUTO_SAVE_RANKED_RESOLVERS"`
 	AutoDisableTimeoutServers             bool              `toml:"AUTO_DISABLE_TIMEOUT_SERVERS"`
 	AutoDisableTimeoutWindowSeconds       float64           `toml:"AUTO_DISABLE_TIMEOUT_WINDOW_SECONDS"`
+	AutoDisableMinObservations            int               `toml:"AUTO_DISABLE_MIN_OBSERVATIONS"`
+	AutoDisableCheckIntervalSeconds       float64           `toml:"AUTO_DISABLE_CHECK_INTERVAL_SECONDS"`
+	FDControlUnixSocket                   string            `toml:"FD_CONTROL_UNIX_SOCKET"`
 	BaseEncodeData                        bool              `toml:"BASE_ENCODE_DATA"`
 	UploadCompressionType                 int               `toml:"UPLOAD_COMPRESSION_TYPE"`
 	DownloadCompressionType               int               `toml:"DOWNLOAD_COMPRESSION_TYPE"`
@@ -62,10 +69,21 @@ type ClientConfig struct {
 	MinDownloadMTU                        int               `toml:"MIN_DOWNLOAD_MTU"`
 	MaxUploadMTU                          int               `toml:"MAX_UPLOAD_MTU"`
 	MaxDownloadMTU                        int               `toml:"MAX_DOWNLOAD_MTU"`
-	AutoRemoveLowMTUServers              bool              `toml:"AUTO_REMOVE_LOW_MTU_SERVERS"`
+	AutoRemoveLowMTUServers               bool              `toml:"AUTO_REMOVE_LOW_MTU_SERVERS"`
 	MTUTestRetries                        int               `toml:"MTU_TEST_RETRIES"`
 	MTUTestTimeout                        float64           `toml:"MTU_TEST_TIMEOUT"`
 	MTUTestParallelism                    int               `toml:"MTU_TEST_PARALLELISM"`
+	MicroBurstTestEnabled                 bool              `toml:"MICRO_BURST_TEST_ENABLED"`
+	MicroBurstPacketCount                 int               `toml:"MICRO_BURST_PACKET_COUNT"`
+	MicroBurstParallelism                 int               `toml:"MICRO_BURST_PARALLELISM"`
+	MaxActiveResolvers                    int               `toml:"MAX_ACTIVE_RESOLVERS"`
+	MinBurstThroughputKBps                float64           `toml:"MIN_BURST_THROUGHPUT_KBPS"`
+	MaxBurstLossRatio                     float64           `toml:"MAX_BURST_LOSS_RATIO"`
+	RecheckBurstTestEnabled               bool              `toml:"RECHECK_BURST_TEST_ENABLED"`
+	RecheckBurstPacketCount               int               `toml:"RECHECK_BURST_PACKET_COUNT"`
+	InteractiveStatsEnabled               bool              `toml:"INTERACTIVE_STATS_ENABLED"`
+	RuntimeStatsIntervalSeconds           float64           `toml:"RUNTIME_STATS_INTERVAL_SECONDS"`
+	TXChannelSize                         int               `toml:"TX_CHANNEL_SIZE"`
 	RX_TX_Workers                         int               `toml:"RX_TX_WORKERS"`
 	LegacyTunnelReaderWorkers             int               `toml:"TUNNEL_READER_WORKERS"`
 	LegacyTunnelWriterWorkers             int               `toml:"TUNNEL_WRITER_WORKERS"`
@@ -80,6 +98,10 @@ type ClientConfig struct {
 	PingCoolThresholdSeconds              float64           `toml:"PING_COOL_THRESHOLD_SECONDS"`
 	PingColdThresholdSeconds              float64           `toml:"PING_COLD_THRESHOLD_SECONDS"`
 	RXChannelSize                         int               `toml:"RX_CHANNEL_SIZE"`
+	ResolverUDPConnectionPoolSize         int               `toml:"RESOLVER_UDP_CONNECTION_POOL_SIZE"`
+	StreamQueueInitialCapacity            int               `toml:"STREAM_QUEUE_INITIAL_CAPACITY"`
+	OrphanQueueInitialCapacity            int               `toml:"ORPHAN_QUEUE_INITIAL_CAPACITY"`
+	DNSResponseFragmentStoreCap           int               `toml:"DNS_RESPONSE_FRAGMENT_STORE_CAPACITY"`
 	DNSResponseFragmentTimeoutSeconds     float64           `toml:"DNS_RESPONSE_FRAGMENT_TIMEOUT_SECONDS"`
 	SOCKSUDPAssociateReadTimeoutSeconds   float64           `toml:"SOCKS_UDP_ASSOCIATE_READ_TIMEOUT_SECONDS"`
 	ClientTerminalStreamRetentionSeconds  float64           `toml:"CLIENT_TERMINAL_STREAM_RETENTION_SECONDS"`
@@ -146,14 +168,21 @@ func defaultClientConfig() ClientConfig {
 		LocalDNSPendingTimeoutSec:             300.0,
 		LocalDNSCachePersist:                  true,
 		LocalDNSCacheFlushSec:                 60.0,
-		ResolverBalancingStrategy:             2,
+		ResolverBalancingStrategy:             9,
 		PacketDuplicationCount:                5,
 		SetupPacketDuplicationCount:           5,
 		StreamResolverFailoverResendThreshold: 2,
 		StreamResolverFailoverCooldownSec:     1.0,
 		RecheckInactiveServersEnabled:         true,
+		RecheckInactiveIntervalSeconds:        60.0,
+		RecheckServerIntervalSeconds:          3.0,
+		RecheckBatchSize:                      10,
+		AutoSaveRankedResolvers:               true,
 		AutoDisableTimeoutServers:             true,
+		FDControlUnixSocket:                   "",
 		AutoDisableTimeoutWindowSeconds:       180.0,
+		AutoDisableMinObservations:            0,
+		AutoDisableCheckIntervalSeconds:       0,
 		BaseEncodeData:                        false,
 		UploadCompressionType:                 compression.TypeOff,
 		DownloadCompressionType:               compression.TypeOff,
@@ -164,10 +193,21 @@ func defaultClientConfig() ClientConfig {
 		MinDownloadMTU:                        100,
 		MaxUploadMTU:                          64,
 		MaxDownloadMTU:                        140,
-		AutoRemoveLowMTUServers:              true,
+		AutoRemoveLowMTUServers:               true,
 		MTUTestRetries:                        2,
-		MTUTestTimeout:                        4.0,
+		MTUTestTimeout:                        2.0,
 		MTUTestParallelism:                    16,
+		MicroBurstTestEnabled:                 true,
+		MicroBurstPacketCount:                 6,
+		MicroBurstParallelism:                 8,
+		MaxActiveResolvers:                    15,
+		MinBurstThroughputKBps:                0.0,
+		MaxBurstLossRatio:                     0.20,
+		RecheckBurstTestEnabled:               true,
+		RecheckBurstPacketCount:               4,
+		InteractiveStatsEnabled:               false,
+		RuntimeStatsIntervalSeconds:           60.0,
+		TXChannelSize:                         0,
 		RX_TX_Workers:                         6,
 		TunnelProcessWorkers:                  4,
 		TunnelPacketTimeoutSec:                8.0,
@@ -180,6 +220,10 @@ func defaultClientConfig() ClientConfig {
 		PingCoolThresholdSeconds:              10.0,
 		PingColdThresholdSeconds:              20.0,
 		RXChannelSize:                         4096,
+		ResolverUDPConnectionPoolSize:         0,
+		StreamQueueInitialCapacity:            0,
+		OrphanQueueInitialCapacity:            0,
+		DNSResponseFragmentStoreCap:           0,
 		DNSResponseFragmentTimeoutSeconds:     10.0,
 		SOCKSUDPAssociateReadTimeoutSeconds:   30.0,
 		ClientTerminalStreamRetentionSeconds:  45.0,
@@ -386,7 +430,7 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 
 	cfg.CompressionMinSize = defaultIntBelow(cfg.CompressionMinSize, 100, compression.DefaultMinSize)
 
-	if cfg.ResolverBalancingStrategy < 0 || cfg.ResolverBalancingStrategy > 8 {
+	if cfg.ResolverBalancingStrategy < 0 || cfg.ResolverBalancingStrategy > 9 {
 		return cfg, fmt.Errorf("invalid RESOLVER_BALANCING_STRATEGY: %d", cfg.ResolverBalancingStrategy)
 	}
 
@@ -395,6 +439,11 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 	cfg.StreamResolverFailoverResendThreshold = clampInt(defaultIntBelow(cfg.StreamResolverFailoverResendThreshold, 1, 2), 1, 256)
 	cfg.StreamResolverFailoverCooldownSec = clampFloat(defaultFloatAtMostZero(cfg.StreamResolverFailoverCooldownSec, 1.0), 0.1, 120.0)
 	cfg.AutoDisableTimeoutWindowSeconds = clampFloat(defaultFloatAtMostZero(cfg.AutoDisableTimeoutWindowSeconds, 180.0), 1.0, 86400.0)
+	cfg.RecheckInactiveIntervalSeconds = clampFloat(defaultFloatAtMostZero(cfg.RecheckInactiveIntervalSeconds, 60.0), 0.1, 86400.0)
+	cfg.RecheckServerIntervalSeconds = clampFloat(defaultFloatAtMostZero(cfg.RecheckServerIntervalSeconds, 3.0), 0.0, 3600.0)
+	cfg.RecheckBatchSize = clampInt(defaultIntBelow(cfg.RecheckBatchSize, 1, 10), 1, 128)
+	cfg.AutoDisableMinObservations = clampInt(defaultIntBelow(cfg.AutoDisableMinObservations, 0, 0), 0, 100000)
+	cfg.AutoDisableCheckIntervalSeconds = clampFloat(max(0.0, cfg.AutoDisableCheckIntervalSeconds), 0.0, 3600.0)
 	cfg.MaxPacketsPerBatch = clampInt(defaultIntBelow(cfg.MaxPacketsPerBatch, 1, 10), 1, 64)
 	cfg.ARQWindowSize = clampInt(defaultIntBelow(cfg.ARQWindowSize, 1, 600), 1, 8000)
 	cfg.ARQInitialRTOSeconds = clampFloat(defaultFloatAtMostZero(cfg.ARQInitialRTOSeconds, 0.5), 0.01, 60.0)
@@ -428,6 +477,18 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 	cfg.MTUTestRetries = defaultIntBelow(cfg.MTUTestRetries, 1, 1)
 	cfg.MTUTestTimeout = defaultFloatAtMostZero(cfg.MTUTestTimeout, 1.0)
 	cfg.MTUTestParallelism = defaultIntBelow(cfg.MTUTestParallelism, 1, 1)
+	cfg.FDControlUnixSocket = strings.TrimSpace(cfg.FDControlUnixSocket)
+	cfg.MicroBurstPacketCount = clampInt(defaultIntBelow(cfg.MicroBurstPacketCount, 2, 6), 2, 32)
+	cfg.MicroBurstParallelism = clampInt(defaultIntBelow(cfg.MicroBurstParallelism, 1, 8), 1, 128)
+	cfg.MaxActiveResolvers = clampInt(defaultIntBelow(cfg.MaxActiveResolvers, 0, 15), 0, 100000)
+	cfg.RecheckBurstPacketCount = clampInt(defaultIntBelow(cfg.RecheckBurstPacketCount, 2, 4), 2, 32)
+	cfg.MaxBurstLossRatio = clampFloat(defaultFloatBelow(cfg.MaxBurstLossRatio, 0.0, 0.20), 0.0, 1.0)
+	cfg.MinBurstThroughputKBps = clampFloat(defaultFloatAtMostZero(cfg.MinBurstThroughputKBps, 0.0), 0.0, 1000000.0)
+	if cfg.RuntimeStatsIntervalSeconds > 0 {
+		cfg.RuntimeStatsIntervalSeconds = clampFloat(cfg.RuntimeStatsIntervalSeconds, 0.001, 86400.0)
+	} else {
+		cfg.RuntimeStatsIntervalSeconds = 0
+	}
 	legacyRX_TX_Workers := max(cfg.LegacyTunnelReaderWorkers, cfg.LegacyTunnelWriterWorkers)
 	if !cfg.explicitRX_TX_Workers && legacyRX_TX_Workers > 0 {
 		cfg.RX_TX_Workers = legacyRX_TX_Workers
@@ -449,7 +510,12 @@ func finalizeClientConfig(cfg ClientConfig) (ClientConfig, error) {
 	cfg.PingWarmThresholdSeconds = clampFloat(defaultFloatAtMostZero(cfg.PingWarmThresholdSeconds, 5.0), 0.1, 600.0)
 	cfg.PingCoolThresholdSeconds = clampFloat(defaultFloatAtMostZero(cfg.PingCoolThresholdSeconds, 10.0), cfg.PingWarmThresholdSeconds, 1800.0)
 	cfg.PingColdThresholdSeconds = clampFloat(defaultFloatAtMostZero(cfg.PingColdThresholdSeconds, 20.0), cfg.PingCoolThresholdSeconds, 3600.0)
+	cfg.TXChannelSize = clampInt(max(0, cfg.TXChannelSize), 0, 65536)
 	cfg.RXChannelSize = clampInt(defaultIntBelow(cfg.RXChannelSize, 1, 4096), 64, 65536)
+	cfg.ResolverUDPConnectionPoolSize = clampInt(max(0, cfg.ResolverUDPConnectionPoolSize), 0, 4096)
+	cfg.StreamQueueInitialCapacity = clampInt(max(0, cfg.StreamQueueInitialCapacity), 0, 65536)
+	cfg.OrphanQueueInitialCapacity = clampInt(max(0, cfg.OrphanQueueInitialCapacity), 0, 65536)
+	cfg.DNSResponseFragmentStoreCap = clampInt(max(0, cfg.DNSResponseFragmentStoreCap), 0, 65536)
 	cfg.DNSResponseFragmentTimeoutSeconds = clampFloat(defaultFloatAtMostZero(cfg.DNSResponseFragmentTimeoutSeconds, 10.0), 1.0, 600.0)
 	cfg.SOCKSUDPAssociateReadTimeoutSeconds = clampFloat(defaultFloatAtMostZero(cfg.SOCKSUDPAssociateReadTimeoutSeconds, 30.0), 1.0, 3600.0)
 	cfg.ClientTerminalStreamRetentionSeconds = clampFloat(defaultFloatAtMostZero(cfg.ClientTerminalStreamRetentionSeconds, 45.0), 1.0, 3600.0)
@@ -617,6 +683,9 @@ func (c ClientConfig) SessionInitBusyRetryInterval() time.Duration {
 }
 
 func (c ClientConfig) EffectiveResolverUDPConnectionPoolSize() int {
+	if c.ResolverUDPConnectionPoolSize > 0 {
+		return clampInt(c.ResolverUDPConnectionPoolSize, 8, 4096)
+	}
 	maxDup := max(c.PacketDuplicationCount, c.SetupPacketDuplicationCount)
 	if maxDup < 1 {
 		maxDup = 1
@@ -642,6 +711,9 @@ func (c ClientConfig) EffectiveResolverUDPConnectionPoolSize() int {
 }
 
 func (c ClientConfig) EffectiveStreamQueueInitialCapacity() int {
+	if c.StreamQueueInitialCapacity > 0 {
+		return clampInt(c.StreamQueueInitialCapacity, 32, 65536)
+	}
 	size := max(c.ARQWindowSize/8, c.MaxPacketsPerBatch*8)
 	if c.PacketDuplicationCount > 1 {
 		size += c.PacketDuplicationCount * 4
@@ -650,12 +722,18 @@ func (c ClientConfig) EffectiveStreamQueueInitialCapacity() int {
 }
 
 func (c ClientConfig) EffectiveOrphanQueueInitialCapacity() int {
+	if c.OrphanQueueInitialCapacity > 0 {
+		return clampInt(c.OrphanQueueInitialCapacity, 16, 65536)
+	}
 	maxDup := max(c.PacketDuplicationCount, c.SetupPacketDuplicationCount)
 	size := c.MaxPacketsPerBatch*4 + c.RX_TX_Workers*2 + maxDup*4
 	return clampInt(size, 16, 128)
 }
 
 func (c ClientConfig) EffectiveDNSResponseFragmentStoreCap() int {
+	if c.DNSResponseFragmentStoreCap > 0 {
+		return clampInt(c.DNSResponseFragmentStoreCap, 128, 65536)
+	}
 	size := (c.TunnelProcessWorkers + c.RX_TX_Workers) * c.MaxPacketsPerBatch * 2
 	if c.PacketDuplicationCount > 1 {
 		size += c.PacketDuplicationCount * c.MaxPacketsPerBatch * 4
@@ -664,10 +742,20 @@ func (c ClientConfig) EffectiveDNSResponseFragmentStoreCap() int {
 }
 
 func (c ClientConfig) EffectiveRXChannelSize() int {
+	if c.RXChannelSize > 0 {
+		return clampInt(c.RXChannelSize, 64, 65536)
+	}
 	maxDup := max(max(c.PacketDuplicationCount, c.SetupPacketDuplicationCount), 1)
 	workerBudget := max(c.RX_TX_Workers+c.TunnelProcessWorkers, 2)
 	recommended := clampInt(workerBudget*c.MaxPacketsPerBatch*maxDup*16, 1024, 32768)
 	return max(c.RXChannelSize, recommended)
+}
+
+func (c ClientConfig) EffectiveTXChannelSize() int {
+	if c.TXChannelSize > 0 {
+		return clampInt(c.TXChannelSize, 24, 65536)
+	}
+	return max(24, c.RX_TX_Workers*24)
 }
 
 func (c ClientConfig) EffectiveMTUTestParallelism() int {

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MasterDnsVPN-GG</string>
+    <string name="app_name" translatable="false">MasterDnsVPN-GG</string>
 
     <!-- Tunnel states -->
     <string name="state_connected">Connected</string>
@@ -97,6 +97,7 @@
     <string name="settings_per_app_vpn_sub">Choose which apps are routed through the VPN tunnel</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_sub">App display language — default is English</string>
+    <string name="language_fa">Persian</string>
     <string name="settings_disable_ipv6">Disable IPv6</string>
     <string name="settings_disable_ipv6_sub">Block IPv6 (AAAA) answers and connections — recommended for servers without IPv6</string>
 
@@ -106,6 +107,7 @@
     <string name="resolver_add_title">New resolver list</string>
     <string name="resolver_edit_title">Edit resolver list</string>
     <string name="resolver_refresh_best">Refresh Best Match</string>
+    <string name="resolver_best_score">Score %1$.2f · RTT %2$.1f ms</string>
     <string name="resolver_best_empty">Best Match fills up automatically while a profile is running — best-performing resolvers are saved.</string>
     <string name="resolver_count">%1$d resolvers</string>
     <string name="resolver_count_zero">empty</string>

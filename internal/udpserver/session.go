@@ -892,6 +892,11 @@ func (r *sessionRecord) pruneRecentlyClosedLocked(now time.Time) {
 		return
 	}
 	expiredBefore := now.Add(-r.closedStreamRecordTTL())
+	for streamID, record := range r.RecentlyClosed {
+		if record.ClosedAt.Before(expiredBefore) {
+			delete(r.RecentlyClosed, streamID)
+		}
+	}
 	for len(r.RecentlyClosedHeap) > 0 {
 		entry := r.RecentlyClosedHeap[0]
 		record, ok := r.RecentlyClosed[entry.streamID]

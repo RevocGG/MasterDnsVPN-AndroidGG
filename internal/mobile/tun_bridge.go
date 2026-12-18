@@ -21,8 +21,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"masterdnsvpn-go/internal/client"
-
 	"github.com/sagernet/gvisor/pkg/tcpip"
 	"github.com/sagernet/gvisor/pkg/tcpip/adapters/gonet"
 	"github.com/sagernet/gvisor/pkg/tcpip/header"
@@ -133,19 +131,6 @@ func runTunBridge(ctx context.Context, tunFd int, mtu int, socksAddr string) err
 	tunBytesDown.Store(0)
 
 	bridgeLog("starting bridge: tunFd=%d mtu=%d socksAddr=%s", tunFd, mtu, socksAddr)
-
-	// Install protected UDP dial/listen hooks so every outbound UDP socket the
-	// engine opens to DNS resolvers is excluded from the TUN route via
-	// VpnService.protect(fd).  Without this the engine's resolver traffic loops
-	// back through gVisor -> SOCKS5 -> engine -> infinite loop.
-	origDial := client.DialUDPFunc
-	origListen := client.ListenUDPFunc
-	client.DialUDPFunc = protectedDialUDP
-	client.ListenUDPFunc = protectedListenUDP
-	defer func() {
-		client.DialUDPFunc = origDial
-		client.ListenUDPFunc = origListen
-	}()
 
 	s := stack.New(stack.Options{
 		NetworkProtocols: []stack.NetworkProtocolFactory{

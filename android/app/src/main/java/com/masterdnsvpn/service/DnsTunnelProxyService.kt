@@ -52,10 +52,8 @@ class DnsTunnelProxyService : Service() {
         val texts = ids.mapNotNull { id ->
             if (id == BEST_MATCH_LIST_ID) {
                 // Shared _best_match dir — see DnsTunnelVpnService for rationale.
-                try {
-                    com.masterdnsvpn.gomobile.mobile.Mobile.readBestMatchGlobalText(filesDir.absolutePath)
-                        .takeIf { it.isNotBlank() }
-                } catch (_: Exception) { null }
+                com.masterdnsvpn.profile.BestMatchFile.read(filesDir)
+                    .takeIf { it.isNotBlank() }
             } else {
                 repo.getResolverList(id)?.resolversText?.takeIf { it.isNotBlank() }
             }
@@ -113,6 +111,7 @@ class DnsTunnelProxyService : Service() {
                         val dir = "${filesDir.absolutePath}/profiles/${profile.id}"
                         java.io.File(dir).mkdirs()
                         try {
+                            bridge.prepareForNativeCalls()
                             val cfg = ProfileConfigMapper.toMobileConfig(profile)
                             bridge.startInstance(profile.id, dir, cfg, effectiveResolvers(profile))
                             if (profile.identityLocked) bridge.setLockedDomains(profile.id, profile.domains.split(","))
@@ -166,6 +165,7 @@ class DnsTunnelProxyService : Service() {
                     java.io.File(profileDir).mkdirs()
                     logManager.appendSystem(LogLevel.INFO, "Proxy service starting: ${profile.name}")
 
+                    bridge.prepareForNativeCalls()
                     if (profile.identityLocked) bridge.setLockedDomains(profile.id, profile.domains.split(","))
                     bridge.startInstance(
                         profileId = profile.id,

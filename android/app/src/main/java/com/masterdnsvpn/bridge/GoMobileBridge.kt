@@ -8,6 +8,8 @@ import com.masterdnsvpn.gomobile.mobile.Stats
 import com.masterdnsvpn.log.LogEntry
 import com.masterdnsvpn.log.LogLevel
 import com.masterdnsvpn.log.LogManager
+import com.masterdnsvpn.settings.AppLanguagePrefs
+import com.masterdnsvpn.settings.GoNativeLanguageState
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -29,6 +31,7 @@ import javax.inject.Singleton
 @Singleton
 class GoMobileBridge @Inject constructor(
     private val logManager: LogManager,
+    private val appLanguagePrefs: AppLanguagePrefs,
 ) {
     private var logCallbackRegistered = false
 
@@ -77,6 +80,7 @@ class GoMobileBridge @Inject constructor(
      */
     fun registerLogCallback() {
         if (logCallbackRegistered) return
+        initializeNativeLibrary()
         Mobile.setLogCallback(object : MobileLogCallback {
             override fun onLog(level: Long, timestamp: String, message: String) {
                 val logLevel = when (level.toInt()) {
@@ -107,7 +111,26 @@ class GoMobileBridge @Inject constructor(
      * and clear it after stopping.
      */
     fun registerProtectCallback(protectCallback: MobileProtectCallback?) {
+        initializeNativeLibrary()
         Mobile.setProtectCallback(protectCallback)
+    }
+
+    /** Set the persisted locale before the first generated gomobile API call. */
+    private fun initializeNativeLibrary() {
+        GoNativeLanguageState.initialize(appLanguagePrefs.tag) { languageTag ->
+            Mobile.setLanguage(languageTag)
+        }
+    }
+
+    /** Ensure locale setup is complete before generated config objects or Go APIs are used. */
+    fun prepareForNativeCalls() {
+        initializeNativeLibrary()
+    }
+
+    /** Refresh Best Match from the live engine after initializing its locale. */
+    fun updateBestMatchGlobal(filesDir: String): String {
+        initializeNativeLibrary()
+        return Mobile.updateBestMatchGlobal(filesDir)
     }
 
     // ------------------------------------------------------------------
@@ -141,21 +164,23 @@ class GoMobileBridge @Inject constructor(
      * Stop the tunnel for [profileId].
      */
     fun stopInstance(profileId: String) {
+        initializeNativeLibrary()
         Mobile.stopInstance(profileId)
     }
 
     /** Force-stop a single profile immediately. */
     fun forceStopInstance(profileId: String) {
-        try { Mobile.stopInstance(profileId) } catch (_: Exception) {}
+        try { initializeNativeLibrary(); Mobile.stopInstance(profileId) } catch (_: Exception) {}
     }
 
     /** Force-stop ALL running profiles immediately. */
     fun forceStopAllInstances() {
-        try { Mobile.stopAll() } catch (_: Exception) {}
+        try { initializeNativeLibrary(); Mobile.stopAll() } catch (_: Exception) {}
     }
 
     /** Stop all running profiles (called on service destroy). */
     fun stopAll() {
+        initializeNativeLibrary()
         Mobile.stopAll()
     }
 
@@ -178,6 +203,7 @@ class GoMobileBridge @Inject constructor(
      * @param listenAddr "host:port" of the running SOCKS5 proxy, e.g. "127.0.0.1:1080".
      */
     fun startTunBridge(instanceID: String, tunFd: Int, mtu: Int, listenAddr: String, disableIPv6: Boolean = true) {
+        initializeNativeLibrary()
         // Apply the global "Disable IPv6" toggle (app Settings) right before the
         // bridge starts so a flipped switch takes effect on the next bridge start.
         Mobile.setTunDisableIPv6(disableIPv6)
@@ -187,16 +213,21 @@ class GoMobileBridge @Inject constructor(
     /** Stop the tun2socks bridge. Safe to call if the bridge was never started. */
     fun stopTunBridge() {
         try {
+            initializeNativeLibrary()
             Mobile.stopTunBridge()
         } catch (_: Exception) {}
     }
 
     /** Returns true if the profile tunnel is active. */
-    fun isRunning(profileId: String): Boolean = Mobile.isRunning(profileId)
+    fun isRunning(profileId: String): Boolean {
+        initializeNativeLibrary()
+        return Mobile.isRunning(profileId)
+    }
 
     /** Returns a live stats snapshot, or null if not running. */
     fun getStats(profileId: String): Stats? {
         return try {
+            initializeNativeLibrary()
             Mobile.getStats(profileId)
         } catch (_: Exception) {
             null
@@ -205,6 +236,7 @@ class GoMobileBridge @Inject constructor(
 
     /** Returns the last error string from the Go layer, or null. */
     fun getLastError(profileId: String): String? {
+        initializeNativeLibrary()
         val msg = Mobile.getLastError(profileId)
         return msg.takeIf { it.isNotEmpty() }
     }
@@ -214,11 +246,15 @@ class GoMobileBridge @Inject constructor(
     // ------------------------------------------------------------------
 
     /** Returns a [MobileConfig] populated with the same defaults as the desktop client. */
-    fun newDefaultConfig(): MobileConfig = Mobile.newDefaultConfig()
+    fun newDefaultConfig(): MobileConfig {
+        initializeNativeLibrary()
+        return Mobile.newDefaultConfig()
+    }
 
     /** Returns current TUN bridge bandwidth (upload, download) in bytes. */
     fun getBandwidth(): Pair<Long, Long> {
         return try {
+            initializeNativeLibrary()
             val stats = Mobile.getBandwidth()
             Pair(stats.uploadBytes, stats.downloadBytes)
         } catch (_: Exception) {
@@ -241,6 +277,7 @@ class GoMobileBridge @Inject constructor(
      */
     fun startSocksBalancer(listenAddr: String, upstreamCSV: String, strategy: Int): String? {
         return try {
+            initializeNativeLibrary()
             Mobile.startSocksBalancer(listenAddr, upstreamCSV, strategy.toLong())
         } catch (e: Exception) {
             logManager.appendSystem(LogLevel.ERROR, "Balancer start failed: ${e.message}")
@@ -250,22 +287,22 @@ class GoMobileBridge @Inject constructor(
 
     /** Stop the SOCKS5 load balancer. */
     fun stopSocksBalancer() {
-        try { Mobile.stopSocksBalancer() } catch (_: Exception) {}
+        try { initializeNativeLibrary(); Mobile.stopSocksBalancer() } catch (_: Exception) {}
     }
 
     /** Returns true if the SOCKS5 balancer is active. */
     fun isSocksBalancerRunning(): Boolean {
-        return try { Mobile.isSocksBalancerRunning() } catch (_: Exception) { false }
+        return try { initializeNativeLibrary(); Mobile.isSocksBalancerRunning() } catch (_: Exception) { false }
     }
 
     /** Returns true if the TUN bridge (tun2socks) is currently running. */
     fun isTunBridgeRunning(): Boolean {
-        return try { Mobile.isTunBridgeRunning() } catch (_: Exception) { false }
+        return try { initializeNativeLibrary(); Mobile.isTunBridgeRunning() } catch (_: Exception) { false }
     }
 
     /** Hot-swap the upstream list without restarting the balancer. */
     fun updateBalancerUpstreams(upstreamCSV: String) {
-        try { Mobile.updateBalancerUpstreams(upstreamCSV) } catch (_: Exception) {}
+        try { initializeNativeLibrary(); Mobile.updateBalancerUpstreams(upstreamCSV) } catch (_: Exception) {}
     }
 
     // ------------------------------------------------------------------
@@ -281,6 +318,7 @@ class GoMobileBridge @Inject constructor(
      */
     fun startHotspotProxy(listenPort: Int, upstreamSocksAddr: String): String? {
         return try {
+            initializeNativeLibrary()
             Mobile.startHotspotProxy(listenPort, upstreamSocksAddr)
         } catch (e: Exception) {
             logManager.appendSystem(LogLevel.ERROR, "startHotspotProxy failed: ${e.message}")
@@ -290,17 +328,17 @@ class GoMobileBridge @Inject constructor(
 
     /** Stop the hotspot relay. */
     fun stopHotspotProxy() {
-        try { Mobile.stopHotspotProxy() } catch (_: Exception) {}
+        try { initializeNativeLibrary(); Mobile.stopHotspotProxy() } catch (_: Exception) {}
     }
 
     /** Returns true if the hotspot relay is active. */
     fun isHotspotProxyRunning(): Boolean {
-        return try { Mobile.isHotspotProxyRunning() } catch (_: Exception) { false }
+        return try { initializeNativeLibrary(); Mobile.isHotspotProxyRunning() } catch (_: Exception) { false }
     }
 
     /** Returns the port the PAC file HTTP server is listening on (0 if not running). */
     fun getHotspotPacPort(): Int {
-        return try { Mobile.getHotspotPacPort().toInt() } catch (_: Exception) { 0 }
+        return try { initializeNativeLibrary(); Mobile.getHotspotPacPort().toInt() } catch (_: Exception) { 0 }
     }
 
     /**
@@ -308,6 +346,6 @@ class GoMobileBridge @Inject constructor(
      * Call this after discovering the hotspot AP IP, format "ip:port".
      */
     fun setHotspotPacSocksAddr(addr: String) {
-        try { Mobile.setHotspotPacSocksAddr(addr) } catch (_: Exception) {}
+        try { initializeNativeLibrary(); Mobile.setHotspotPacSocksAddr(addr) } catch (_: Exception) {}
     }
 }

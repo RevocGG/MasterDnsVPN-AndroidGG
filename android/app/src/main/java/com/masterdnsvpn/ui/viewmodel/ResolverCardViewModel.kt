@@ -2,7 +2,7 @@ package com.masterdnsvpn.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.masterdnsvpn.gomobile.mobile.Mobile
+import com.masterdnsvpn.bridge.GoMobileBridge
 import com.masterdnsvpn.profile.BEST_MATCH_LIST_ID
 import com.masterdnsvpn.profile.ResolverListEntity
 import com.masterdnsvpn.profile.ProfileRepository
@@ -17,12 +17,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 
 /** One row of the Best Match snapshot exposed to the UI. */
-data class BestMatchRow(val resolver: String, val score: Int, val rttMs: Double = 0.0)
+data class BestMatchRow(val resolver: String, val score: Double, val rttMs: Double = 0.0)
 
 data class ResolverCardState(
     val lists: List<ResolverListEntity> = emptyList(),
@@ -39,6 +38,7 @@ data class ResolverCardState(
 class ResolverCardViewModel @Inject constructor(
     private val repo: ProfileRepository,
     private val selectionPrefs: ResolverSelectionPrefs,
+    private val bridge: GoMobileBridge,
     private val tunnelStateManager: TunnelStateManager,
     @dagger.hilt.android.qualifiers.ApplicationContext private val appCtx: android.content.Context,
 ) : ViewModel() {
@@ -148,17 +148,24 @@ class ResolverCardViewModel @Inject constructor(
      * and mirror the resolver text into the Room list.
      */
     private suspend fun updateAndMirrorBestMatch() {
+        val running = tunnelStateManager.runningProfileIds.value.isNotEmpty() ||
+            tunnelStateManager.runningMetaIds.value.isNotEmpty()
+        if (!running) {
+            mirrorBestMatchFileIntoRoom()
+            return
+        }
         try {
-            val csv = Mobile.updateBestMatchGlobal(appCtx.filesDir.absolutePath)
+            val csv = bridge.updateBestMatchGlobal(appCtx.filesDir.absolutePath)
             val rows = mutableListOf<BestMatchRow>()
             for (line in csv.lines()) {
                 val p = line.split(',')
                 if (p.size < 2) continue
                 val resolver = p[0].trim()
                 if (resolver.isEmpty()) continue
-                val score = p[1].toIntOrNull() ?: continue
+                val score = p[1].toDoubleOrNull() ?: continue
                 if (score <= 0) continue
-                rows.add(BestMatchRow(resolver, score))
+                val rttMs = p.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+                rows.add(BestMatchRow(resolver, score, rttMs))
             }
             if (rows.isNotEmpty()) {
                 _bestMatchRows.value = rows
@@ -178,9 +185,7 @@ class ResolverCardViewModel @Inject constructor(
     /** Copy the on-disk shared Best Match file into the Room row shown in the card. */
     fun mirrorBestMatchFileIntoRoom() {
         viewModelScope.launch {
-            val text = try {
-                Mobile.readBestMatchGlobalText(appCtx.filesDir.absolutePath)
-            } catch (_: Exception) { "" }
+            val text = com.masterdnsvpn.profile.BestMatchFile.read(appCtx.filesDir)
             val existing = repo.getResolverList(BEST_MATCH_LIST_ID) ?: return@launch
             if (text.isNotBlank() && text != existing.resolversText) {
                 repo.saveResolverList(

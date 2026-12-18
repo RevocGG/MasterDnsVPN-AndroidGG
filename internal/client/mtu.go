@@ -292,6 +292,10 @@ func (c *Client) optimizeMTUResolvers(connections []Connection) ([]Connection, i
 		}
 		return summarizeValidMTUConnections(validConns)
 	}
+	if c.pool != nil {
+		_, sessionUpload, sessionDownload, _ := summarizeValidMTUConnections(trulyFinalConns)
+		c.pool.SetSessionMTU(sessionUpload, sessionDownload)
+	}
 
 	for i := range toRemove {
 		conn := toRemove[i]
@@ -313,59 +317,28 @@ func (c *Client) optimizeMTUResolvers(connections []Connection) ([]Connection, i
 }
 
 func (c *Client) RunInitialMTUTests(ctx context.Context) error {
-	if c.balancer == nil {
+	if c.balancer == nil || c.pool == nil {
 		return ErrNoValidConnections
 	}
+	// Run retries this pass after a full failure. Reset the previous pass so
+	// progress and candidate state represent the scan that is about to run.
+	c.pool.ResetInitialScan()
 
-	scanConnections := c.balancer.AllConnections()
+	scanConnections := c.pool.AllConnections()
 	if len(scanConnections) == 0 {
 		return ErrNoValidConnections
 	}
 
-	uploadCaps := c.precomputeUploadCaps()
-	workerCount := min(max(1, c.cfg.EffectiveMTUTestParallelism()), len(scanConnections))
+	discoveryConfig := c.newDiscoveryConfig()
+	workerCount := min(max(1, discoveryConfig.Parallelism), len(scanConnections))
 	c.logMTUStart(workerCount)
 	c.prepareMTUSuccessOutputFile()
-
-	counters := &mtuScanCounters{}
-	if workerCount <= 1 {
-		for idx := range scanConnections {
-			if err := ctx.Err(); err != nil {
-				return nil
-			}
-			conn := scanConnections[idx]
-			c.runConnectionMTUTest(ctx, conn, idx+1, len(scanConnections), uploadCaps[conn.Domain], counters)
-		}
-	} else {
-		jobs := make(chan int, len(scanConnections))
-		var wg sync.WaitGroup
-		for i := 0; i < workerCount; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for idx := range jobs {
-					if err := ctx.Err(); err != nil {
-						return
-					}
-					conn := scanConnections[idx]
-					c.runConnectionMTUTest(ctx, conn, idx+1, len(scanConnections), uploadCaps[conn.Domain], counters)
-				}
-			}()
-		}
-		for idx := range scanConnections {
-			select {
-			case <-ctx.Done():
-				close(jobs)
-				wg.Wait()
-				return nil
-			case jobs <- idx:
-			}
-		}
-		close(jobs)
-		wg.Wait()
+	discoveryConfig.OnMTUSuccess = func(conn Connection) { c.appendMTUSuccessLine(&conn) }
+	engine := NewDiscoveryEngine(discoveryConfig, clientResolverProber{client: c}, c.pool)
+	if err := engine.Run(ctx, scanConnections); err != nil {
+		return err
 	}
-
-	activeConns := c.balancer.ActiveConnections()
+	activeConns := c.pool.ActiveResolvers()
 	validConns, minUpload, minDownload, minUploadChars := c.optimizeMTUResolvers(activeConns)
 	if len(validConns) == 0 {
 		if c.log != nil {
@@ -375,13 +348,41 @@ func (c *Client) RunInitialMTUTests(ctx context.Context) error {
 	}
 
 	c.applySyncedMTUState(minUpload, minDownload, minUploadChars)
+	c.pool.SetSessionMTU(minUpload, minDownload)
 	c.appendMTUUsageSeparatorOnce()
 	c.logMTUCompletion(validConns)
+	c.NotifyRankedResolversDirty()
 	return nil
 }
 
+func (c *Client) newDiscoveryConfig() DiscoveryConfig {
+	conns := c.pool.AllConnections()
+	unique := make(map[string]struct{}, len(conns))
+	for _, conn := range conns {
+		unique[conn.ResolverLabel] = struct{}{}
+	}
+	parallelism := c.cfg.EffectiveMTUTestParallelism()
+	if parallelism < 1 {
+		parallelism = 1
+	}
+	return DiscoveryConfig{
+		FastStart:              c.cfg.RecheckInactiveServersEnabled,
+		TargetResolvers:        min(len(unique), max(1, c.cfg.RX_TX_Workers)),
+		Parallelism:            parallelism,
+		MaxActiveResolvers:     c.cfg.MaxActiveResolvers,
+		MicroBurstEnabled:      c.cfg.MicroBurstTestEnabled,
+		MicroBurstPacketCount:  c.cfg.MicroBurstPacketCount,
+		MicroBurstParallelism:  c.cfg.MicroBurstParallelism,
+		MicroBurstTimeout:      c.resolverHealthProbeTimeout(),
+		MaxBurstLossRatio:      c.cfg.MaxBurstLossRatio,
+		MinBurstThroughputKBps: c.cfg.MinBurstThroughputKBps,
+		Domains:                append([]string(nil), c.cfg.Domains...),
+		UploadCaps:             c.precomputeUploadCaps(),
+	}
+}
+
 func (c *Client) runResolverHealthLoop(ctx context.Context) {
-	if c == nil || c.balancer == nil {
+	if c == nil || c.balancer == nil || c.pool == nil {
 		return
 	}
 
@@ -415,6 +416,9 @@ func (c *Client) runResolverHealthLoop(ctx context.Context) {
 }
 
 func (c *Client) resolverHealthRecheckInterval() time.Duration {
+	if c != nil && c.cfg.RecheckInactiveIntervalSeconds > 0 {
+		return time.Duration(c.cfg.RecheckInactiveIntervalSeconds * float64(time.Second))
+	}
 	active, inactive, _ := c.resolverHealthCounts()
 	return resolverHealthPerResolverInterval(active, inactive)
 }
@@ -430,6 +434,9 @@ func (c *Client) resolverHealthPollInterval(recheckInterval time.Duration) time.
 		}
 		return pollInterval
 	}
+	if c.cfg.AutoDisableCheckIntervalSeconds > 0 {
+		return time.Duration(c.cfg.AutoDisableCheckIntervalSeconds * float64(time.Second))
+	}
 	window := time.Duration(c.cfg.AutoDisableTimeoutWindowSeconds * float64(time.Second))
 	active := c.balancer.ActiveCount()
 	if active < 1 {
@@ -439,19 +446,19 @@ func (c *Client) resolverHealthPollInterval(recheckInterval time.Duration) time.
 }
 
 func (c *Client) resolverHealthParallelism() int {
+	if c != nil && c.cfg.RecheckBatchSize > 0 {
+		return c.cfg.RecheckBatchSize
+	}
 	active, inactive, _ := c.resolverHealthCounts()
 	return resolverHealthBatchSize(active, inactive)
 }
 
 func (c *Client) resolverHealthCounts() (active int, inactive int, total int) {
-	if c == nil || c.balancer == nil {
+	if c == nil || c.pool == nil {
 		return 0, 0, 0
 	}
-	active = c.balancer.ActiveCount()
-	total = c.balancer.TotalCount()
-	if total < active {
-		total = active
-	}
+	active = c.pool.ActiveCount()
+	total = c.pool.TotalCount()
 	inactive = total - active
 	return active, inactive, total
 }
@@ -577,6 +584,9 @@ func resolverHealthBatchSize(active int, inactive int) int {
 }
 
 func (c *Client) runResolverHealthBatch(ctx context.Context, recheckInterval time.Duration, parallelism int) {
+	if c == nil || parallelism <= 0 {
+		return
+	}
 	connections := c.collectInactiveResolverHealthChecks(recheckInterval, parallelism)
 	if len(connections) == 0 {
 		return
@@ -587,15 +597,44 @@ func (c *Client) runResolverHealthBatch(ctx context.Context, recheckInterval tim
 		wg.Add(1)
 		go func(conn Connection) {
 			defer wg.Done()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					if c.pool != nil {
+						c.pool.ReleaseRecheck(conn)
+					}
+					if c.log != nil {
+						c.log.Errorf("Resolver health check panicked for %s: %v", conn.ResolverLabel, recovered)
+					}
+				}
+			}()
+			if c.backgroundLimiter != nil {
+				if err := c.backgroundLimiter.Acquire(ctx); err != nil {
+					c.pool.ReleaseRecheck(conn)
+					return
+				}
+			}
 			c.recheckInactiveResolver(ctx, conn)
 		}(conn)
 	}
 	wg.Wait()
+	if c.pool != nil {
+		c.pool.Optimize()
+	}
 }
 
 func (c *Client) collectInactiveResolverHealthChecks(recheckInterval time.Duration, parallelism int) []Connection {
 	connections := make([]Connection, 0, parallelism)
 	now := c.now()
+	if c.pool != nil {
+		for len(connections) < parallelism {
+			conn, ok := c.pool.AcquireNextInactiveForRecheck(now, recheckInterval)
+			if !ok || conn.Key == "" || conn.IsValid {
+				break
+			}
+			connections = append(connections, conn)
+		}
+		return connections
+	}
 	for len(connections) < parallelism {
 		conn, ok := c.balancer.NextInactiveConnectionForHealthCheck(now, recheckInterval)
 		if !ok || conn.Key == "" || conn.IsValid {
@@ -627,7 +666,8 @@ func (c *Client) confirmResolverDown(conn *Connection, window time.Duration) boo
 		if ctx.Err() != nil {
 			return true
 		}
-		passed, _, err := c.sendUploadMTUProbe(ctx, *conn, transport, c.syncedUploadMTU, timeout, mtuProbeOptions{Quiet: true, IsRetry: attempt > 0})
+		uploadMTU, _ := c.syncedMTUs()
+		passed, _, err := c.sendUploadMTUProbe(ctx, *conn, transport, uploadMTU, timeout, mtuProbeOptions{Quiet: true, IsRetry: attempt > 0})
 		if err == nil && passed {
 			return false
 		}
@@ -636,6 +676,9 @@ func (c *Client) confirmResolverDown(conn *Connection, window time.Duration) boo
 }
 
 func (c *Client) recheckInactiveResolver(ctx context.Context, conn Connection) {
+	if c != nil && c.pool != nil {
+		defer c.pool.ReleaseRecheck(conn)
+	}
 	transport, err := newUDPQueryTransport(conn.ResolverLabel)
 	if err != nil {
 		return
@@ -648,8 +691,19 @@ func (c *Client) recheckInactiveResolver(ctx context.Context, conn Connection) {
 	if !c.recheckResolverDownloadMTU(ctx, conn, transport) {
 		return
 	}
-
-	c.reactivateRecheckedResolver(conn)
+	uploadMTU, downloadMTU := c.syncedMTUs()
+	conn.UploadMTUBytes = uploadMTU
+	conn.UploadMTUChars = c.encodedCharsForPayload(uploadMTU)
+	conn.DownloadMTUBytes = downloadMTU
+	burst := BurstProbeResult{}
+	if c.cfg.RecheckBurstTestEnabled {
+		burst = c.sendPipelinedMicroBurst(ctx, conn, transport, c.cfg.RecheckBurstPacketCount, downloadMTU, uploadMTU, c.resolverHealthProbeTimeout())
+		if burst.ReceivedCount == 0 || burst.LossRatio > c.cfg.MaxBurstLossRatio || burst.ThroughputKBps < c.cfg.MinBurstThroughputKBps {
+			return
+		}
+		burst.Qualified = true
+	}
+	c.reactivateRecheckedResolver(conn, burst)
 }
 
 func (c *Client) recheckResolverUploadMTU(ctx context.Context, conn Connection, transport *udpQueryTransport) bool {
@@ -658,7 +712,8 @@ func (c *Client) recheckResolverUploadMTU(ctx context.Context, conn Connection, 
 		if ctx.Err() != nil {
 			return false
 		}
-		passed, _, err := c.sendUploadMTUProbe(ctx, conn, transport, c.syncedUploadMTU, timeout, mtuProbeOptions{
+		uploadMTU, _ := c.syncedMTUs()
+		passed, _, err := c.sendUploadMTUProbe(ctx, conn, transport, uploadMTU, timeout, mtuProbeOptions{
 			Quiet:   true,
 			IsRetry: attempt > 0,
 		})
@@ -675,7 +730,8 @@ func (c *Client) recheckResolverDownloadMTU(ctx context.Context, conn Connection
 		if ctx.Err() != nil {
 			return false
 		}
-		passed, _, err := c.sendDownloadMTUProbe(ctx, conn, transport, c.syncedDownloadMTU, c.syncedUploadMTU, timeout, mtuProbeOptions{
+		uploadMTU, downloadMTU := c.syncedMTUs()
+		passed, _, err := c.sendDownloadMTUProbe(ctx, conn, transport, downloadMTU, uploadMTU, timeout, mtuProbeOptions{
 			Quiet:   true,
 			IsRetry: attempt > 0,
 		})
@@ -726,16 +782,27 @@ func (c *Client) resolverHealthProbeTimeout() time.Duration {
 	return timeout
 }
 
-func (c *Client) reactivateRecheckedResolver(conn Connection) {
-	conn.UploadMTUBytes = c.syncedUploadMTU
-	conn.UploadMTUChars = c.encodedCharsForPayload(c.syncedUploadMTU)
-	conn.DownloadMTUBytes = c.syncedDownloadMTU
-	c.reactivateResolverConnection(conn)
+func (c *Client) reactivateRecheckedResolver(conn Connection, burst BurstProbeResult) {
+	c.reactivateResolverConnectionWithBurst(conn, burst)
 }
 
 func (c *Client) reactivateResolverConnection(conn Connection) bool {
+	return c.reactivateResolverConnectionWithBurst(conn, BurstProbeResult{})
+}
+
+func (c *Client) reactivateResolverConnectionWithBurst(conn Connection, burst BurstProbeResult) bool {
 	if c == nil || c.balancer == nil || conn.Key == "" {
 		return false
+	}
+	if c.pool != nil {
+		if !c.pool.CommitCandidateOutcomeWithMetrics(conn, true, conn.UploadMTUBytes, conn.UploadMTUChars, conn.DownloadMTUBytes, conn.MTUResolveTime, burst.ThroughputKBps, burst.LossRatio, uint64(burst.SentCount), c.cfg.RecheckBurstTestEnabled && burst.ReceivedCount > 0) {
+			return false
+		}
+		c.pool.Optimize()
+		c.balancer.SeedConservativeStats(conn.Key)
+		conn.IsValid = true
+		c.appendMTUReactiveAddedServerLine(&conn)
+		return true
 	}
 
 	if !c.balancer.SetConnectionMTU(
@@ -919,14 +986,14 @@ func (c *Client) applyMTUDecision(key string, decision mtuDecision) {
 	if c == nil || c.balancer == nil || key == "" {
 		return
 	}
-	_ = c.balancer.ApplyMTUProbeResult(
-		key,
-		decision.uploadBytes,
-		decision.uploadChars,
-		decision.downloadBytes,
-		decision.resolveTime,
-		decision.active,
-	)
+	if c.pool != nil {
+		lease, ok := c.pool.AcquireCandidateForChecking(key)
+		if ok {
+			c.pool.CommitCandidateOutcome(lease, decision.active, decision.uploadBytes, decision.uploadChars, decision.downloadBytes, decision.resolveTime)
+			return
+		}
+	}
+	_ = c.balancer.ApplyMTUProbeResult(key, decision.uploadBytes, decision.uploadChars, decision.downloadBytes, decision.resolveTime, decision.active)
 }
 
 func (c *Client) precomputeUploadCaps() map[string]int {
@@ -1120,7 +1187,7 @@ func (c *Client) sendUploadMTUProbe(ctx context.Context, conn Connection, probeT
 	}
 
 	startedAt := time.Now()
-	response, err := c.exchangeUDPQuery(probeTransport, query, timeout)
+	response, err := c.exchangeUDPQueryContext(ctx, probeTransport.conn, query, timeout)
 	if err != nil {
 		c.logMTUProbe(
 			options.IsRetry,
@@ -1234,7 +1301,7 @@ func (c *Client) sendDownloadMTUProbe(ctx context.Context, conn Connection, prob
 	}
 
 	startedAt := time.Now()
-	response, err := c.exchangeUDPQuery(probeTransport, query, timeout)
+	response, err := c.exchangeUDPQueryContext(ctx, probeTransport.conn, query, timeout)
 	if err != nil {
 		c.logMTUProbe(
 			options.IsRetry,
