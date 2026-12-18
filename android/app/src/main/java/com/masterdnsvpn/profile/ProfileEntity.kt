@@ -154,7 +154,6 @@ data class ProfileEntity(
     val sessionInitRetryLinearAfter: Int = 5,
     val sessionInitRetryMaxSeconds: Double = 60.0,
     val sessionInitBusyRetryIntervalSeconds: Double = 60.0,
-    @field:ColumnInfo(defaultValue = "3")
     val sessionInitRacingCount: Int = 3,
 
     // Section 11: MTU files
@@ -165,7 +164,6 @@ data class ProfileEntity(
     val mtuUsingSeparatorText: String = "",
     val mtuRemovedServerLogFormat: String = "Resolver {IP} ({DOMAIN}) removed at {TIME} due to {CAUSE}",
     val mtuAddedServerLogFormat: String = "Resolver {IP} ({DOMAIN}) added back at {TIME} (UP {UP_MTU}, DOWN {DOWN_MTU})",
-    @field:ColumnInfo(defaultValue = "'Resolver {IP} ({DOMAIN}) added back at {TIME} after reactive recheck (UP {UP_MTU}, DOWN {DOWN_MTU})'")
     val mtuReactiveAddedServerLogFormat: String = "Resolver {IP} ({DOMAIN}) added back at {TIME} after reactive recheck (UP {UP_MTU}, DOWN {DOWN_MTU})",
 
     // Section 12: Logging
@@ -202,9 +200,7 @@ data class ProfileEntity(
 
     // Per-App VPN Filter (TUN mode only)
     // mode: "ALL" = no filter, "INCLUDE" = only listed apps use VPN, "EXCLUDE" = all except listed
-    @field:ColumnInfo(defaultValue = "'ALL'")
     val perAppVpnMode: String = "ALL",
     // Comma-separated package names for the INCLUDE/EXCLUDE list
-    @field:ColumnInfo(defaultValue = "''")
     val perAppVpnPackages: String = "",
 )
